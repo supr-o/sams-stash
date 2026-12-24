@@ -1,0 +1,769 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gate Crash · Sam's Stash</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../assets/css/theme.css">
+<link rel="stylesheet" href="../../assets/css/game-shell.css">
+</head>
+<body class="game-page">
+  <header class="game-header">
+    <div class="game-header-left">
+      <a class="back-link" href="../../">◂ STASH</a>
+      <div class="game-title-block">
+        <h1>GATE CRASH</h1>
+        <span class="daily-chip" id="dailyChip">DAILY</span>
+      </div>
+    </div>
+    <div class="game-header-right">
+      <span class="hud-pill accent">SCORE <b id="hudScore">0</b></span>
+      <span class="hud-pill">COMBO <b id="hudCombo">x1</b></span>
+      <span class="hud-pill">BEST <b id="hudBest">0</b></span>
+      <button class="icon-btn" type="button" data-mute-toggle aria-pressed="false">
+        <span data-mute-icon aria-hidden="true">🔇</span>
+        <span data-mute-label>Muted</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="game-stage-wrap">
+    <div class="stage-frame">
+      <canvas id="gameCanvas" width="960" height="560"></canvas>
+
+      <div class="overlay-screen" id="startOverlay">
+        <div class="overlay-kicker">A1 · Binary &amp; Logic Foundry</div>
+        <h2>GATE CRASH</h2>
+        <p>Toggle inputs <b>A</b> and <b>B</b> to match the order crate's target output through <b>NOT</b>, <b>AND</b>, <b>OR</b>, and <b>XOR</b> machines. Bonk <b>Glitchgremlin</b> whenever he hops in to mess with your bits!</p>
+        <div class="overlay-actions">
+          <button class="btn" id="startBtn" type="button" style="--accent:var(--cs)">START SHIFT ▸</button>
+        </div>
+      </div>
+
+      <div class="overlay-screen hidden" id="endOverlay">
+        <div class="overlay-kicker" id="endKicker">Shift Over</div>
+        <h2 id="endTitle">FOUNDRY CLOSED</h2>
+        <p id="endSub">At least the bits stayed mostly upright.</p>
+        <div class="overlay-stats">
+          <div class="overlay-stat" id="statScoreWrap"><span>Score</span><strong id="endScore">0</strong></div>
+          <div class="overlay-stat"><span>Orders Shipped</span><strong id="endOrders">0</strong></div>
+          <div class="overlay-stat"><span>Best Combo</span><strong id="endCombo">x1</strong></div>
+          <div class="overlay-stat"><span>Gremlins Bonked</span><strong id="endBonks">0</strong></div>
+        </div>
+        <div class="overlay-actions">
+          <button class="btn" id="retryBtn" type="button" style="--accent:var(--cs)">PLAY AGAIN ▸</button>
+          <a class="btn ghost" href="../../">BACK TO STASH</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls-hint">
+      <span><kbd>A</kbd> / <kbd>1</kbd> Toggle Input A</span>
+      <span><kbd>B</kbd> / <kbd>2</kbd> Toggle Input B</span>
+      <span><kbd>SPACE</kbd> / <kbd>ENTER</kbd> Ship Output</span>
+      <span><kbd>G</kbd> or Click — Bonk Glitchgremlin</span>
+    </div>
+  </main>
+
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/juice.js"></script>
+<script>
+(() => {
+  "use strict";
+  const S = window.SamStash;
+  const J = window.Juice;
+  const GAME_ID = "gate-crash";
+  const isDaily = S.isDailyMode();
+  if (isDaily) document.getElementById("dailyChip").classList.add("on");
+
+  const W = 960, H = 560;
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = J.setupHiDpiCanvas(canvas, W, H);
+  const juice = new J.JuiceEngine();
+
+  const hudScore = document.getElementById("hudScore");
+  const hudCombo = document.getElementById("hudCombo");
+  const hudBest = document.getElementById("hudBest");
+  const startOverlay = document.getElementById("startOverlay");
+  const endOverlay = document.getElementById("endOverlay");
+
+  hudBest.textContent = S.formatScore(GAME_ID, S.getState().best[GAME_ID] || 0);
+
+  let rng = S.createGameRng(GAME_ID);
+  let phase = "title"; // title | playing | end
+  let score = 0;
+  let combo = 0;
+  let bestCombo = 0;
+  let ordersShipped = 0;
+  let gremlinsBonked = 0;
+  let lives = 3;
+  let timeLeft = 65;
+  let inputA = 0;
+  let inputB = 0;
+  let squashA = 0, squashB = 0, squashGate = 0, squashShip = 0;
+  let beltOffset = 0;
+
+  // Hitboxes in logical coordinates
+  const btnA = { x: 96, y: 245, w: 120, h: 78 };
+  const btnB = { x: 96, y: 365, w: 120, h: 78 };
+  const shipBtn = { x: 744, y: 315, w: 152, h: 92 };
+  const gateBox = { x: 400, y: 240, w: 170, h: 205 };
+
+  let order = null;
+  let nextOrders = [];
+  let flyingBits = [];
+  let gremlin = null; // { x, y, r, life, maxLife, target, bob, hp }
+  let gremlinCooldown = 7;
+
+  const GATES = {
+    AND: (a, b) => (a & b),
+    OR: (a, b) => (a | b),
+    XOR: (a, b) => (a ^ b),
+    NAND: (a, b) => ((a & b) ? 0 : 1),
+    NOT: (a) => (a ? 0 : 1)
+  };
+
+  function pickGateType() {
+    const pool = ordersShipped < 3
+      ? ["AND", "OR", "NOT"]
+      : ordersShipped < 8
+        ? ["AND", "OR", "NOT", "XOR"]
+        : ["AND", "OR", "NOT", "XOR", "NAND"];
+    return pool[Math.floor(rng() * pool.length)];
+  }
+
+  function createOrder() {
+    const gate = pickGateType();
+    let target = rng() < 0.5 ? 0 : 1;
+    // Keep NOT exciting, avoid boring identical targets forever
+    if (gate === "AND") target = rng() < 0.45 ? 1 : 0;
+    const isRush = ordersShipped >= 5 && rng() < 0.25;
+    const maxFuse = isRush ? 9.5 : Math.max(7.5, 13.5 - ordersShipped * 0.22);
+    return {
+      gate,
+      target,
+      fuse: maxFuse,
+      maxFuse,
+      rush: isRush,
+      lockHint: gate === "NOT" ? "uses A only" : "uses A & B",
+      slideIn: 1
+    };
+  }
+
+  function currentOutput() {
+    if (!order) return 0;
+    return GATES[order.gate](inputA, inputB);
+  }
+
+  function spawnGremlin() {
+    const spot = rng() < 0.5 ? "A" : "B";
+    const base = spot === "A" ? btnA : btnB;
+    gremlin = {
+      x: base.x + base.w + 54,
+      y: base.y + base.h / 2 - 4,
+      r: 30,
+      life: 4.8,
+      maxLife: 4.8,
+      target: spot,
+      warnFlip: 2.2,
+      flipped: false,
+      squash: 1.25
+    };
+    S.SFX.squawk();
+    juice.ring(gremlin.x, gremlin.y, "#ff6b7d", 52, 0.35);
+    juice.floatText(gremlin.x, gremlin.y - 44, "BONK!", "#ff6b7d", { size: 11, life: 0.7 });
+  }
+
+  function toggleInput(which) {
+    if (phase !== "playing") return;
+    if (which === "A") {
+      inputA = inputA ? 0 : 1;
+      squashA = 0.32;
+      S.SFX.pop(inputA ? 520 : 340);
+      juice.burst(btnA.x + btnA.w / 2, btnA.y + btnA.h / 2, inputA ? "#3fd8e8" : "#6c6496", 8, { speedMin: 40, speedMax: 130, gravity: 120 });
+    } else {
+      inputB = inputB ? 0 : 1;
+      squashB = 0.32;
+      S.SFX.pop(inputB ? 580 : 380);
+      juice.burst(btnB.x + btnB.w / 2, btnB.y + btnB.h / 2, inputB ? "#5fd68a" : "#6c6496", 8, { speedMin: 40, speedMax: 130, gravity: 120 });
+    }
+  }
+
+  function shipOrder() {
+    if (phase !== "playing" || !order) return;
+    squashShip = 0.34;
+    squashGate = 0.25;
+    const out = currentOutput();
+    const ok = out === order.target;
+
+    flyingBits.push({
+      x: gateBox.x + gateBox.w,
+      y: gateBox.y + gateBox.h / 2,
+      tx: shipBtn.x + shipBtn.w / 2,
+      ty: 130,
+      t: 0,
+      val: out,
+      ok
+    });
+
+    if (ok) {
+      combo++;
+      bestCombo = Math.max(bestCombo, combo);
+      ordersShipped++;
+      const mult = Math.min(4, 1 + Math.floor((combo - 1) / 2));
+      const rushBonus = order.rush ? 35 : 0;
+      const fuseBonus = Math.round((order.fuse / order.maxFuse) * 25);
+      const pts = (40 + fuseBonus + rushBonus) * mult;
+      score += pts;
+      timeLeft = Math.min(75, timeLeft + (order.rush ? 3.5 : 1.8));
+      S.SFX.success(combo);
+      juice.freeze(0.035);
+      juice.shake(Math.min(10, 4 + mult * 1.4));
+      juice.flash("#3fd8e8", 0.14);
+      juice.burst(shipBtn.x + shipBtn.w / 2, 130, ["#3fd8e8", "#f4c84a", "#5fd68a"], 18, { shape: "square", speedMin: 90, speedMax: 270 });
+      juice.ring(gateBox.x + gateBox.w / 2, gateBox.y + gateBox.h / 2, "#3fd8e8", 92, 0.38);
+      juice.floatText(480, 165, `+${pts}${mult > 1 ? " ×" + mult : ""}`, mult >= 3 ? "#f4c84a" : "#5fd68a", { size: mult >= 3 ? 18 : 14 });
+      if (score >= 400) S.unlockAchievement("boolean-boss");
+
+      order = nextOrders.shift();
+      nextOrders.push(createOrder());
+    } else {
+      combo = 0;
+      lives--;
+      S.SFX.hit();
+      juice.freeze(0.06);
+      juice.shake(12);
+      juice.flash("#ff6b7d", 0.25);
+      juice.burst(gateBox.x + gateBox.w / 2, gateBox.y + gateBox.h / 2, "#ff6b7d", 20, { speedMin: 80, speedMax: 260 });
+      juice.floatText(480, 175, `WRONG! (${out})`, "#ff6b7d", { size: 15 });
+      if (lives <= 0) finishGame("CIRCUIT FRIED", "Three bad bits and the smoke got out.");
+    }
+    syncHud();
+  }
+
+  function bonkGremlin() {
+    if (!gremlin) return false;
+    const gx = gremlin.x, gy = gremlin.y;
+    gremlinsBonked++;
+    score += 75;
+    timeLeft = Math.min(75, timeLeft + 2);
+    S.SFX.perfect(combo);
+    juice.freeze(0.05);
+    juice.shake(9);
+    juice.burst(gx, gy, ["#ff6b7d", "#f4c84a", "#f1eefc"], 20, { shape: "star", speedMin: 100, speedMax: 300 });
+    juice.ring(gx, gy, "#f4c84a", 72, 0.35);
+    juice.floatText(gx, gy - 20, "BONK! +75", "#f4c84a", { size: 14 });
+    gremlin = null;
+    gremlinCooldown = 6 + rng() * 5;
+    syncHud();
+    return true;
+  }
+
+  function syncHud() {
+    hudScore.textContent = score.toLocaleString("en-US");
+    const mult = Math.min(4, 1 + Math.floor(Math.max(0, combo - 1) / 2));
+    hudCombo.textContent = `x${mult}`;
+  }
+
+  function startGame() {
+    rng = S.createGameRng(GAME_ID);
+    juice.reset();
+    phase = "playing";
+    score = 0;
+    combo = 0;
+    bestCombo = 0;
+    ordersShipped = 0;
+    gremlinsBonked = 0;
+    lives = 3;
+    timeLeft = 65;
+    inputA = 0;
+    inputB = 0;
+    gremlin = null;
+    gremlinCooldown = 6.5;
+    flyingBits = [];
+    order = createOrder();
+    nextOrders = [createOrder(), createOrder()];
+    startOverlay.classList.add("hidden");
+    endOverlay.classList.add("hidden");
+    S.recordPlay(GAME_ID);
+    S.SFX.coin();
+    syncHud();
+  }
+
+  function finishGame(title, sub) {
+    phase = "end";
+    const res = S.submitScore(GAME_ID, score, { daily: isDaily });
+    hudBest.textContent = S.formatScore(GAME_ID, res.best);
+    document.getElementById("endTitle").textContent = title;
+    document.getElementById("endSub").textContent = sub;
+    document.getElementById("endKicker").textContent = isDaily ? "Daily Shift Complete" : res.isNewBest ? "New Personal Best!" : "Shift Complete";
+    document.getElementById("endScore").textContent = score.toLocaleString("en-US");
+    document.getElementById("endOrders").textContent = String(ordersShipped);
+    document.getElementById("endCombo").textContent = `x${Math.min(4, 1 + Math.floor(Math.max(0, bestCombo - 1) / 2))}`;
+    document.getElementById("endBonks").textContent = String(gremlinsBonked);
+    document.getElementById("statScoreWrap").classList.toggle("new-pb", res.isNewBest);
+    endOverlay.classList.remove("hidden");
+    if (res.isNewBest) S.SFX.achievement();
+    else S.SFX.ding();
+  }
+
+  // Input handling
+  function canvasPoint(e) {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - r.left) / r.width) * W,
+      y: ((e.clientY - r.top) / r.height) * H
+    };
+  }
+  function inBox(pt, b) {
+    return pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h;
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (phase !== "playing") return;
+    const pt = canvasPoint(e);
+    if (gremlin && Math.hypot(pt.x - gremlin.x, pt.y - gremlin.y) <= gremlin.r + 22) {
+      bonkGremlin();
+      return;
+    }
+    if (inBox(pt, btnA)) toggleInput("A");
+    else if (inBox(pt, btnB)) toggleInput("B");
+    else if (inBox(pt, shipBtn)) shipOrder();
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    const k = e.key.toLowerCase();
+    if (phase === "title" && (k === " " || k === "enter")) { e.preventDefault(); startGame(); return; }
+    if (phase !== "playing") return;
+    if (k === "a" || k === "1" || k === "q") toggleInput("A");
+    else if (k === "b" || k === "2" || k === "w") toggleInput("B");
+    else if (k === "g" && gremlin) bonkGremlin();
+    else if (k === " " || k === "enter") { e.preventDefault(); shipOrder(); }
+  });
+
+  document.getElementById("startBtn").addEventListener("click", startGame);
+  document.getElementById("retryBtn").addEventListener("click", startGame);
+
+  // Rendering helpers
+  function drawGateShape(type, cx, cy, size, active) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = active ? "rgba(63, 216, 232, 0.2)" : "rgba(255,255,255,0.04)";
+    ctx.strokeStyle = active ? "#3fd8e8" : "#6b6399";
+    ctx.lineWidth = 4;
+    ctx.lineJoin = "round";
+
+    const s = size;
+    if (type === "AND" || type === "NAND") {
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.55, -s * 0.5);
+      ctx.lineTo(0, -s * 0.5);
+      ctx.arc(0, 0, s * 0.5, -Math.PI / 2, Math.PI / 2);
+      ctx.lineTo(-s * 0.55, s * 0.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      if (type === "NAND") {
+        ctx.beginPath();
+        ctx.arc(s * 0.58, 0, 9, 0, Math.PI * 2);
+        ctx.fillStyle = "#141126";
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (type === "OR" || type === "XOR") {
+      if (type === "XOR") {
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.68, -s * 0.5);
+        ctx.quadraticCurveTo(-s * 0.36, 0, -s * 0.68, s * 0.5);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.5, -s * 0.5);
+      ctx.quadraticCurveTo(s * 0.22, -s * 0.45, s * 0.58, 0);
+      ctx.quadraticCurveTo(s * 0.22, s * 0.45, -s * 0.5, s * 0.5);
+      ctx.quadraticCurveTo(-s * 0.2, 0, -s * 0.5, -s * 0.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // NOT
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.5, -s * 0.48);
+      ctx.lineTo(s * 0.42, 0);
+      ctx.lineTo(-s * 0.5, s * 0.48);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(s * 0.54, 0, 10, 0, Math.PI * 2);
+      ctx.fillStyle = "#141126";
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = "#f1eefc";
+    ctx.font = '700 13px "Press Start 2P", monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(type, -4, 0);
+    ctx.restore();
+  }
+
+  function drawWire(x1, y1, x2, y2, on, color) {
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = on ? color : "#2c264a";
+    ctx.lineWidth = on ? 10 : 8;
+    ctx.beginPath();
+    const midX = (x1 + x2) / 2;
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(midX, y1);
+    ctx.lineTo(midX, y2);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    if (on) {
+      ctx.strokeStyle = "rgba(255,255,255,0.6)";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([12, 18]);
+      ctx.lineDashOffset = -beltOffset * 2.4;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawSwitch(box, label, keyHint, val, color, squash, dimmed) {
+    ctx.save();
+    const cx = box.x + box.w / 2;
+    const cy = box.y + box.h / 2;
+    ctx.translate(cx, cy);
+    ctx.scale(1 + squash * 0.25, 1 - squash * 0.2);
+    ctx.globalAlpha = dimmed ? 0.35 : 1;
+
+    J.drawRoundedRect(ctx, -box.w / 2, -box.h / 2, box.w, box.h, 16);
+    ctx.fillStyle = val ? color : "#1f1b38";
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = val ? "#f1eefc" : "#4a4378";
+    ctx.stroke();
+
+    ctx.fillStyle = val ? "#12101f" : "#a9a3c9";
+    ctx.font = '700 28px "Press Start 2P", monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(val), 0, -4);
+
+    ctx.font = '700 11px "Space Grotesk", sans-serif';
+    ctx.fillStyle = val ? "#12101f" : "#a9a3c9";
+    ctx.fillText(`INPUT ${label} [${keyHint}]`, 0, 24);
+    ctx.restore();
+  }
+
+  function update(dt) {
+    beltOffset += dt * 45;
+    const frozen = juice.step(dt);
+    squashA *= Math.pow(0.001, dt);
+    squashB *= Math.pow(0.001, dt);
+    squashGate *= Math.pow(0.001, dt);
+    squashShip *= Math.pow(0.001, dt);
+
+    if (frozen || phase !== "playing") return;
+
+    timeLeft -= dt;
+    if (timeLeft <= 0) {
+      timeLeft = 0;
+      finishGame("SHIFT COMPLETE", ordersShipped >= 12 ? "The foundry somehow passed inspection." : "Solid effort. Try bonking more gremlins.");
+      return;
+    }
+
+    if (order) {
+      order.slideIn *= Math.pow(0.0015, dt);
+      order.fuse -= dt;
+      if (order.fuse <= 0) {
+        combo = 0;
+        lives--;
+        S.SFX.hit();
+        juice.shake(10);
+        juice.flash("#ff6b7d", 0.22);
+        juice.floatText(480, 145, "ORDER EXPIRED!", "#ff6b7d", { size: 14 });
+        if (lives <= 0) {
+          finishGame("BACKLOGGED", "Too many orders timed out on the belt.");
+          return;
+        }
+        order = nextOrders.shift();
+        nextOrders.push(createOrder());
+        syncHud();
+      }
+    }
+
+    gremlinCooldown -= dt;
+    if (!gremlin && gremlinCooldown <= 0) {
+      spawnGremlin();
+    }
+    if (gremlin) {
+      gremlin.life -= dt;
+      gremlin.squash += (1 - gremlin.squash) * Math.min(1, dt * 10);
+      if (!gremlin.flipped && gremlin.life <= gremlin.maxLife - gremlin.warnFlip) {
+        gremlin.flipped = true;
+        if (gremlin.target === "A") inputA = inputA ? 0 : 1;
+        else inputB = inputB ? 0 : 1;
+        S.SFX.hit();
+        juice.shake(7);
+        juice.floatText(gremlin.x, gremlin.y - 36, `FLIPPED ${gremlin.target}!`, "#ff6b7d", { size: 11 });
+      }
+      if (gremlin.life <= 0) {
+        gremlin = null;
+        gremlinCooldown = 5 + rng() * 5;
+      }
+    }
+
+    for (let i = flyingBits.length - 1; i >= 0; i--) {
+      const f = flyingBits[i];
+      f.t += dt * 4.5;
+      if (f.t >= 1) flyingBits.splice(i, 1);
+    }
+  }
+
+  function render(time) {
+    ctx.save();
+    ctx.fillStyle = "#12101f";
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle foundry grid
+    ctx.strokeStyle = "rgba(63, 216, 232, 0.055)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x < W; x += 40) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    for (let y = 0; y < H; y += 40) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+
+    juice.applyCamera(ctx, W, H);
+
+    // Top conveyor belt
+    ctx.fillStyle = "#1c1833";
+    ctx.fillRect(0, 56, W, 118);
+    ctx.strokeStyle = "#3a3460";
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(0, 56); ctx.lineTo(W, 56); ctx.moveTo(0, 174); ctx.lineTo(W, 174); ctx.stroke();
+
+    // Moving belt chevrons
+    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    ctx.lineWidth = 3;
+    for (let x = -40 + (beltOffset % 60); x < W + 40; x += 60) {
+      ctx.beginPath(); ctx.moveTo(x, 70); ctx.lineTo(x + 18, 115); ctx.lineTo(x, 160); ctx.stroke();
+    }
+
+    // Top status bar inside canvas: Timer + Lives
+    ctx.fillStyle = "#f1eefc";
+    ctx.font = '700 12px "Press Start 2P", monospace';
+    ctx.textAlign = "left";
+    ctx.fillText(`TIME ${Math.ceil(timeLeft)}s`, 26, 30);
+
+    // Lives as glowing chips
+    for (let i = 0; i < 3; i++) {
+      ctx.save();
+      ctx.fillStyle = i < lives ? "#ff6b7d" : "#2c264a";
+      ctx.beginPath();
+      ctx.arc(W - 34 - i * 32, 28, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = "#a9a3c9";
+    ctx.textAlign = "right";
+    ctx.font = '700 10px "Press Start 2P", monospace';
+    ctx.fillText("LIVES", W - 122, 31);
+
+    // Order crates on conveyor
+    if (order) {
+      const drawCrate = (ord, cx, scale, isCurrent) => {
+        ctx.save();
+        ctx.translate(cx, 115);
+        ctx.scale(scale, scale);
+        const w = 236, h = 88;
+        J.drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 14);
+        ctx.fillStyle = isCurrent ? (ord.rush ? "#3d1e36" : "#252042") : "#1b1730";
+        ctx.fill();
+        ctx.lineWidth = isCurrent ? 3.5 : 2;
+        ctx.strokeStyle = isCurrent ? (ord.rush ? "#ff6b7d" : "#f4c84a") : "#3a3460";
+        ctx.stroke();
+
+        ctx.fillStyle = isCurrent ? "#f4c84a" : "#7e76a6";
+        ctx.font = '700 9px "Press Start 2P", monospace';
+        ctx.textAlign = "left";
+        ctx.fillText(ord.rush ? "RUSH ORDER" : "NEXT ORDER", -w / 2 + 16, -24);
+
+        ctx.fillStyle = "#f1eefc";
+        ctx.font = '700 18px "Press Start 2P", monospace';
+        ctx.fillText(ord.gate, -w / 2 + 16, 4);
+
+        // Target bit badge
+        ctx.fillStyle = ord.target ? "#3fd8e8" : "#6c6496";
+        J.drawRoundedRect(ctx, w / 2 - 74, -26, 56, 48, 10);
+        ctx.fill();
+        ctx.fillStyle = ord.target ? "#12101f" : "#f1eefc";
+        ctx.font = '700 22px "Press Start 2P", monospace';
+        ctx.textAlign = "center";
+        ctx.fillText(String(ord.target), w / 2 - 46, 0);
+
+        if (isCurrent) {
+          ctx.fillStyle = "#a9a3c9";
+          ctx.font = '700 11px "Space Grotesk", sans-serif';
+          ctx.textAlign = "left";
+          ctx.fillText(`WANT: ${ord.target} · ${ord.lockHint}`, -w / 2 + 16, 27);
+
+          // Fuse bar
+          const pct = J.clamp(ord.fuse / ord.maxFuse, 0, 1);
+          ctx.fillStyle = "#12101f";
+          ctx.fillRect(-w / 2 + 14, h / 2 - 11, w - 28, 6);
+          ctx.fillStyle = pct < 0.3 ? "#ff6b7d" : pct < 0.55 ? "#f4c84a" : "#5fd68a";
+          ctx.fillRect(-w / 2 + 14, h / 2 - 11, (w - 28) * pct, 6);
+        }
+        ctx.restore();
+      };
+
+      const shift = order.slideIn * 90;
+      drawCrate(order, 480 + shift, 1.05, true);
+      if (nextOrders[0]) drawCrate(nextOrders[0], 770 + shift * 0.5, 0.78, false);
+      if (nextOrders[1]) drawCrate(nextOrders[1], 195 + shift * 0.5, 0.66, false);
+    }
+
+    // Wires from A/B to Gate to Ship
+    const isNot = order && order.gate === "NOT";
+    drawWire(btnA.x + btnA.w, btnA.y + btnA.h / 2, gateBox.x + 28, gateBox.y + (isNot ? gateBox.h / 2 : 70), Boolean(inputA), "#3fd8e8");
+    if (!isNot) {
+      drawWire(btnB.x + btnB.w, btnB.y + btnB.h / 2, gateBox.x + 28, gateBox.y + 135, Boolean(inputB), "#5fd68a");
+    }
+    const out = currentOutput();
+    const match = order && out === order.target;
+    drawWire(gateBox.x + gateBox.w - 22, gateBox.y + gateBox.h / 2, shipBtn.x, shipBtn.y + shipBtn.h / 2, Boolean(out), match ? "#f4c84a" : "#ff8f5c");
+
+    // Input switches
+    drawSwitch(btnA, "A", "A/1", inputA, "#3fd8e8", squashA, false);
+    drawSwitch(btnB, "B", "B/2", inputB, "#5fd68a", squashB, isNot);
+
+    // Center Logic Machine chassis
+    ctx.save();
+    const gcx = gateBox.x + gateBox.w / 2;
+    const gcy = gateBox.y + gateBox.h / 2;
+    ctx.translate(gcx, gcy);
+    ctx.scale(1 + squashGate * 0.14, 1 - squashGate * 0.1);
+    J.drawRoundedRect(ctx, -gateBox.w / 2 - 14, -gateBox.h / 2, gateBox.w + 28, gateBox.h, 22);
+    ctx.fillStyle = "#1b1733";
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = match ? "#5fd68a" : "#3a3460";
+    ctx.stroke();
+    drawGateShape(order ? order.gate : "AND", 0, -4, 96, Boolean(out));
+
+    ctx.fillStyle = "#a9a3c9";
+    ctx.font = '700 9px "Press Start 2P", monospace';
+    ctx.textAlign = "center";
+    ctx.fillText(`OUT = ${out}`, 0, gateBox.h / 2 - 22);
+    ctx.restore();
+
+    // Ship Output button
+    ctx.save();
+    const scx = shipBtn.x + shipBtn.w / 2;
+    const scy = shipBtn.y + shipBtn.h / 2;
+    ctx.translate(scx, scy);
+    ctx.scale(1 + squashShip * 0.22, 1 - squashShip * 0.18);
+    J.drawRoundedRect(ctx, -shipBtn.w / 2, -shipBtn.h / 2, shipBtn.w, shipBtn.h, 18);
+    ctx.fillStyle = match ? "#5fd68a" : "#2d2750";
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = match ? "#f1eefc" : "#f4c84a";
+    ctx.stroke();
+
+    ctx.fillStyle = match ? "#12101f" : "#f4c84a";
+    ctx.font = '700 13px "Press Start 2P", monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("SHIP", 0, -14);
+    ctx.font = '700 22px "Press Start 2P", monospace';
+    ctx.fillText(String(out), 0, 14);
+    ctx.font = '700 10px "Space Grotesk", sans-serif';
+    ctx.fillText("[SPACE]", 0, 34);
+    ctx.restore();
+
+    // Flying shipped bits
+    flyingBits.forEach((f) => {
+      const e = 1 - Math.pow(1 - f.t, 3);
+      const x = J.lerp(f.x, f.tx, e);
+      const y = J.lerp(f.y, f.ty, e) - Math.sin(e * Math.PI) * 70;
+      ctx.save();
+      ctx.fillStyle = f.ok ? "#5fd68a" : "#ff6b7d";
+      ctx.beginPath(); ctx.arc(x, y, 16, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#12101f";
+      ctx.font = '700 12px "Press Start 2P", monospace';
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(String(f.val), x, y + 1);
+      ctx.restore();
+    });
+
+    // Glitchgremlin!
+    if (gremlin) {
+      const bob = Math.sin(time * 12) * 5;
+      ctx.save();
+      ctx.translate(gremlin.x, gremlin.y + bob);
+      ctx.scale(gremlin.squash, gremlin.squash);
+      const warn = !gremlin.flipped && (gremlin.maxLife - gremlin.life) > gremlin.warnFlip * 0.6;
+      if (warn) {
+        ctx.strokeStyle = "#f4c84a";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, gremlin.r + 8 + Math.sin(time * 30) * 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Horns
+      ctx.fillStyle = "#8a5cf6";
+      ctx.beginPath();
+      ctx.moveTo(-18, -14); ctx.lineTo(-26, -34); ctx.lineTo(-6, -24);
+      ctx.moveTo(18, -14); ctx.lineTo(26, -34); ctx.lineTo(6, -24);
+      ctx.fill();
+      // Body
+      ctx.fillStyle = gremlin.flipped ? "#ff6b7d" : "#9d74ff";
+      ctx.beginPath();
+      ctx.arc(0, 0, gremlin.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#12101f";
+      ctx.stroke();
+      // Eyes
+      ctx.fillStyle = "#f1eefc";
+      ctx.beginPath(); ctx.arc(-10, -5, 7, 0, Math.PI * 2); ctx.arc(10, -5, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#12101f";
+      ctx.beginPath(); ctx.arc(-9, -4, 3.2, 0, Math.PI * 2); ctx.arc(11, -4, 3.2, 0, Math.PI * 2); ctx.fill();
+      // Grin
+      ctx.strokeStyle = "#12101f";
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 6, 10, 0.15, Math.PI - 0.15); ctx.stroke();
+
+      ctx.fillStyle = "#f4c84a";
+      ctx.font = '700 8px "Press Start 2P", monospace';
+      ctx.textAlign = "center";
+      ctx.fillText("CLICK / G", 0, gremlin.r + 16);
+      ctx.restore();
+    }
+
+    // Bottom flavor caption
+    ctx.fillStyle = "rgba(169, 163, 201, 0.65)";
+    ctx.font = '500 13px "Space Grotesk", sans-serif';
+    ctx.textAlign = "center";
+    ctx.fillText("Tip: Match the crate's gate output · Chain orders for up to x4 multiplier · Bonk Glitchgremlin for +75 & +2s", W / 2, H - 24);
+
+    juice.drawEffects(ctx, W, H);
+    ctx.restore();
+  }
+
+  J.startLoop((dt, t) => { update(dt); render(t); });
+})();
+</script>
+</body>
+</html>
