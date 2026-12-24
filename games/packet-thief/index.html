@@ -1,0 +1,596 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Packet Thief · Sam's Stash</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../assets/css/theme.css">
+<link rel="stylesheet" href="../../assets/css/game-shell.css">
+</head>
+<body class="game-page">
+  <header class="game-header">
+    <div class="game-header-left">
+      <a class="back-link" href="../../">◂ STASH</a>
+      <div class="game-title-block">
+        <h1>PACKET THIEF</h1>
+        <span class="daily-chip" id="dailyChip">DAILY</span>
+      </div>
+    </div>
+    <div class="game-header-right">
+      <span class="hud-pill accent">ACT <b id="hudAct">1/3</b></span>
+      <span class="hud-pill">SCORE <b id="hudScore">0</b></span>
+      <span class="hud-pill">BEST <b id="hudBest">0</b></span>
+      <button class="icon-btn" type="button" data-mute-toggle aria-pressed="false">
+        <span data-mute-icon aria-hidden="true">🔇</span>
+        <span data-mute-label>Muted</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="game-stage-wrap">
+    <div class="stage-frame">
+      <canvas id="gameCanvas" width="960" height="560"></canvas>
+
+      <div class="overlay-screen" id="startOverlay">
+        <div class="overlay-kicker">A2 · Networks Heist · 3 Acts</div>
+        <h2>PACKET THIEF</h2>
+        <p>Cast your <b>Rune Pulse</b> to reveal shrouded <b>HEADER</b>, <b>PAYLOAD</b>, and <b>TRAILER</b> nodes, deliver them to the Router Portal, and stun <b>Sir Latency</b> across Copper, Fibre, and Wireless.</p>
+        <div class="overlay-actions">
+          <button class="btn" id="startBtn" type="button" style="--accent:var(--cs)">ENTER NETWORK ▸</button>
+        </div>
+      </div>
+
+      <div class="overlay-screen hidden" id="endOverlay">
+        <div class="overlay-kicker" id="endKicker">Connection Closed</div>
+        <h2 id="endTitle">TIMED OUT</h2>
+        <p id="endSub">Sir Latency blamed your router.</p>
+        <div class="overlay-stats">
+          <div class="overlay-stat" id="statScoreWrap"><span>Score</span><strong id="endScore">0</strong></div>
+          <div class="overlay-stat"><span>Acts Cleared</span><strong id="endActs">0/3</strong></div>
+          <div class="overlay-stat"><span>Packets Sent</span><strong id="endPackets">0</strong></div>
+          <div class="overlay-stat"><span>Stability</span><strong id="endHp">0%</strong></div>
+        </div>
+        <div class="overlay-actions">
+          <button class="btn" id="retryBtn" type="button" style="--accent:var(--cs)">RECONNECT ▸</button>
+          <a class="btn ghost" href="../../">BACK TO STASH</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls-hint">
+      <span><kbd>WASD</kbd> / <kbd>ARROWS</kbd> Move (or drag pointer)</span>
+      <span><kbd>SPACE</kbd> / Click — Cast Rune Pulse (reveal parts &amp; stun Sir Latency)</span>
+    </div>
+  </main>
+
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/juice.js"></script>
+<script>
+(() => {
+  "use strict";
+  const S = window.SamStash;
+  const J = window.Juice;
+  const GAME_ID = "packet-thief";
+  const isDaily = S.isDailyMode();
+  if (isDaily) document.getElementById("dailyChip").classList.add("on");
+
+  const W = 960, H = 560;
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = J.setupHiDpiCanvas(canvas, W, H);
+  const juice = new J.JuiceEngine();
+
+  const hudAct = document.getElementById("hudAct");
+  const hudScore = document.getElementById("hudScore");
+  const hudBest = document.getElementById("hudBest");
+  const startOverlay = document.getElementById("startOverlay");
+  const endOverlay = document.getElementById("endOverlay");
+
+  hudBest.textContent = S.formatScore(GAME_ID, S.getState().best[GAME_ID] || 0);
+
+  const ACTS = [
+    { name: "COPPER", bg: "#141122", accent: "#ff8f5c", speedMult: 1.0, packetsNeed: 2, lagZones: 1, bossSpeed: 118, deco: "wires" },
+    { name: "FIBRE", bg: "#111024", accent: "#3fd8e8", speedMult: 1.18, packetsNeed: 2, lagZones: 2, bossSpeed: 148, deco: "beams" },
+    { name: "WIRELESS", bg: "#171026", accent: "#9d74ff", speedMult: 1.32, packetsNeed: 3, lagZones: 3, bossSpeed: 170, deco: "waves" }
+  ];
+
+  const PART_TYPES = [
+    { key: "HEADER", color: "#f4c84a", short: "HDR" },
+    { key: "PAYLOAD", color: "#3fd8e8", short: "PLD" },
+    { key: "TRAILER", color: "#5fd68a", short: "TRL" }
+  ];
+
+  let rng = S.createGameRng(GAME_ID);
+  let phase = "title";
+  let actIdx = 0;
+  let score = 0;
+  let packetsSent = 0;
+  let actPackets = 0;
+  let hp = 100;
+  let hitCd = 0;
+  let pulseCd = 0;
+  let pulseRing = null;
+
+  const keys = {};
+  let pointerTarget = null;
+
+  const player = { x: 140, y: 280, vx: 0, vy: 0, r: 18, bob: 0, carrying: [] };
+  const router = { x: 840, y: 280, r: 34 };
+  let boss = { x: 520, y: 120, r: 26, stun: 0 };
+  let nodes = [];
+  let lagZones = [];
+
+  function spawnWave() {
+    const act = ACTS[actIdx];
+    nodes = [];
+    player.carrying = [];
+    const used = [];
+
+    PART_TYPES.forEach((pt, idx) => {
+      let x = 260, y = 140;
+      for (let tries = 0; tries < 40; tries++) {
+        x = 220 + rng() * 510;
+        y = 100 + rng() * 360;
+        const ok = used.every((u) => Math.hypot(x - u.x, y - u.y) > 120) &&
+          Math.hypot(x - player.x, y - player.y) > 100 &&
+          Math.hypot(x - router.x, y - router.y) > 120;
+        if (ok) break;
+      }
+      used.push({ x, y });
+      nodes.push({
+        id: idx,
+        type: pt,
+        x, y,
+        revealed: false,
+        collected: false,
+        pulse: rng() * Math.PI * 2
+      });
+    });
+
+    lagZones = [];
+    for (let i = 0; i < act.lagZones; i++) {
+      lagZones.push({
+        x: 280 + rng() * 440,
+        y: 120 + rng() * 320,
+        r: 48 + rng() * 20,
+        vx: (rng() < 0.5 ? -1 : 1) * (34 + rng() * 26),
+        vy: (rng() < 0.5 ? -1 : 1) * (28 + rng() * 24)
+      });
+    }
+  }
+
+  function startGame() {
+    rng = S.createGameRng(GAME_ID);
+    juice.reset();
+    phase = "playing";
+    actIdx = 0;
+    score = 0;
+    packetsSent = 0;
+    actPackets = 0;
+    hp = 100;
+    hitCd = 0;
+    pulseCd = 0;
+    pulseRing = null;
+    player.x = 120;
+    player.y = H / 2;
+    player.vx = 0;
+    player.vy = 0;
+    boss.x = 560;
+    boss.y = 110;
+    boss.stun = 1.0;
+    spawnWave();
+    syncHud();
+    startOverlay.classList.add("hidden");
+    endOverlay.classList.add("hidden");
+    S.recordPlay(GAME_ID);
+    S.SFX.coin();
+  }
+
+  function syncHud() {
+    hudAct.textContent = `${actIdx + 1}/3`;
+    hudScore.textContent = score.toLocaleString("en-US");
+  }
+
+  function castPulse() {
+    if (phase !== "playing" || pulseCd > 0) return;
+    pulseCd = 0.62;
+    pulseRing = { x: player.x, y: player.y, r: 10, maxR: 155, life: 0.38, maxLife: 0.38 };
+    S.SFX.pop(640);
+    juice.ring(player.x, player.y, ACTS[actIdx].accent, 145, 0.36);
+
+    let revealedAny = false;
+    nodes.forEach((n) => {
+      if (!n.collected && !n.revealed && Math.hypot(n.x - player.x, n.y - player.y) <= 165) {
+        n.revealed = true;
+        revealedAny = true;
+        score += 25;
+        juice.burst(n.x, n.y, n.type.color, 14, { shape: "star", speedMin: 60, speedMax: 200, gravity: 40 });
+        juice.floatText(n.x, n.y - 26, n.type.key, n.type.color, { size: 10 });
+      }
+    });
+    if (revealedAny) S.SFX.success(3);
+
+    // Stun Sir Latency!
+    if (boss.stun <= 0 && Math.hypot(boss.x - player.x, boss.y - player.y) <= 155) {
+      boss.stun = 2.6;
+      score += 80;
+      S.SFX.perfect(4);
+      juice.freeze(0.055);
+      juice.shake(10);
+      juice.burst(boss.x, boss.y, ["#9d74ff", "#f4c84a", "#f1eefc"], 22, { shape: "star", speedMin: 90, speedMax: 260, gravity: 30 });
+      juice.floatText(boss.x, boss.y - 34, "STUNNED! +80", "#f4c84a", { size: 12 });
+    }
+    syncHud();
+  }
+
+  function finishGame(won, title, sub) {
+    phase = "end";
+    if (won) score += hp * 3;
+    const res = S.submitScore(GAME_ID, score, { daily: isDaily });
+    hudBest.textContent = S.formatScore(GAME_ID, res.best);
+    document.getElementById("endTitle").textContent = title;
+    document.getElementById("endSub").textContent = sub;
+    document.getElementById("endKicker").textContent = won ? "All 3 Acts Delivered!" : isDaily ? "Daily Run Ended" : "Packet Dropped";
+    document.getElementById("endScore").textContent = score.toLocaleString("en-US");
+    document.getElementById("endActs").textContent = `${won ? 3 : actIdx}/3`;
+    document.getElementById("endPackets").textContent = String(packetsSent);
+    document.getElementById("endHp").textContent = `${Math.max(0, Math.round(hp))}%`;
+    document.getElementById("statScoreWrap").classList.toggle("new-pb", res.isNewBest);
+    endOverlay.classList.remove("hidden");
+    if (won) S.SFX.achievement();
+    else S.SFX.fail();
+  }
+
+  // Controls
+  window.addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    keys[k] = true;
+    if (phase === "title" && (k === " " || k === "enter")) { e.preventDefault(); startGame(); return; }
+    if (k === " " && phase === "playing") { e.preventDefault(); castPulse(); }
+  });
+  window.addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
+
+  function getCanvasPt(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+  }
+  canvas.addEventListener("pointerdown", (e) => {
+    if (phase !== "playing") return;
+    pointerTarget = getCanvasPt(e);
+    castPulse();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (phase === "playing" && e.buttons > 0) pointerTarget = getCanvasPt(e);
+  });
+  canvas.addEventListener("pointerup", () => { pointerTarget = null; });
+
+  document.getElementById("startBtn").addEventListener("click", startGame);
+  document.getElementById("retryBtn").addEventListener("click", startGame);
+
+  function update(dt) {
+    const frozen = juice.step(dt);
+    if (frozen || phase !== "playing") return;
+
+    const act = ACTS[actIdx];
+    hitCd = Math.max(0, hitCd - dt);
+    pulseCd = Math.max(0, pulseCd - dt);
+    if (pulseRing) {
+      pulseRing.life -= dt;
+      if (pulseRing.life <= 0) pulseRing = null;
+      else pulseRing.r = 10 + (1 - pulseRing.life / pulseRing.maxLife) * pulseRing.maxR;
+    }
+
+    // Check lag zone slowdown
+    let slowed = false;
+    lagZones.forEach((z) => {
+      z.x += z.vx * dt;
+      z.y += z.vy * dt;
+      if (z.x < 170 || z.x > W - 150) z.vx *= -1;
+      if (z.y < 90 || z.y > H - 70) z.vy *= -1;
+      if (Math.hypot(player.x - z.x, player.y - z.y) < z.r + player.r * 0.6) {
+        slowed = true;
+      }
+    });
+
+    // Player movement
+    let ix = 0, iy = 0;
+    if (keys["w"] || keys["arrowup"]) iy -= 1;
+    if (keys["s"] || keys["arrowdown"]) iy += 1;
+    if (keys["a"] || keys["arrowleft"]) ix -= 1;
+    if (keys["d"] || keys["arrowright"]) ix += 1;
+    if (ix === 0 && iy === 0 && pointerTarget) {
+      const dx = pointerTarget.x - player.x;
+      const dy = pointerTarget.y - player.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 10) { ix = dx / d; iy = dy / d; }
+    } else if (ix !== 0 || iy !== 0) {
+      const l = Math.hypot(ix, iy);
+      ix /= l; iy /= l;
+    }
+
+    const maxSpd = (slowed ? 145 : 270) * Math.min(1.18, act.speedMult * 0.95);
+    player.vx = J.lerp(player.vx, ix * maxSpd, Math.min(1, dt * 13));
+    player.vy = J.lerp(player.vy, iy * maxSpd, Math.min(1, dt * 13));
+    player.x = J.clamp(player.x + player.vx * dt, 36, W - 36);
+    player.y = J.clamp(player.y + player.vy * dt, 68, H - 36);
+    if (Math.hypot(player.vx, player.vy) > 20) player.bob += dt * 11;
+
+    // Auto-reveal if very close, collect if revealed
+    nodes.forEach((n) => {
+      n.pulse += dt * 3;
+      if (n.collected) return;
+      const d = Math.hypot(player.x - n.x, player.y - n.y);
+      if (!n.revealed && d < 62) {
+        n.revealed = true;
+        score += 15;
+        juice.floatText(n.x, n.y - 24, n.type.short, n.type.color, { size: 9 });
+      }
+      if (n.revealed && d < player.r + 24) {
+        n.collected = true;
+        player.carrying.push(n.type);
+        score += 50;
+        S.SFX.success(player.carrying.length + 1);
+        juice.burst(n.x, n.y, n.type.color, 16, { speedMin: 70, speedMax: 210, gravity: 60 });
+        juice.floatText(n.x, n.y - 28, `+${n.type.key}`, n.type.color, { size: 11 });
+        syncHud();
+      }
+    });
+
+    // Deliver complete packet to router!
+    if (player.carrying.length === 3 && Math.hypot(player.x - router.x, player.y - router.y) < router.r + player.r + 12) {
+      packetsSent++;
+      actPackets++;
+      const bonus = 180 + actIdx * 70;
+      score += bonus;
+      hp = Math.min(100, hp + 12);
+      S.SFX.perfect(6);
+      juice.freeze(0.06);
+      juice.shake(10);
+      juice.flash(act.accent, 0.2);
+      juice.burst(router.x, router.y, ["#3fd8e8", "#f4c84a", "#5fd68a"], 28, { shape: "star", speedMin: 90, speedMax: 300, gravity: 50 });
+      juice.ring(router.x, router.y, "#5fd68a", 120, 0.45);
+      juice.floatText(router.x - 10, router.y - 46, `SENT! +${bonus}`, "#5fd68a", { size: 15 });
+
+      if (actPackets >= act.packetsNeed) {
+        if (actIdx === 0) S.unlockAchievement("copper-clear");
+        if (actIdx < ACTS.length - 1) {
+          actIdx++;
+          actPackets = 0;
+          boss.stun = 2.0;
+          juice.floatText(W / 2, H / 2, `ACT ${actIdx + 1}: ${ACTS[actIdx].name}!`, ACTS[actIdx].accent, { size: 22, life: 1.4 });
+          S.SFX.achievement();
+          spawnWave();
+        } else {
+          syncHud();
+          finishGame(true, "NETWORK SAVED!", "Sir Latency surrendered and bought an Ethernet cable.");
+          return;
+        }
+      } else {
+        spawnWave();
+      }
+      syncHud();
+    }
+
+    // Sir Latency AI
+    if (boss.stun > 0) {
+      boss.stun = Math.max(0, boss.stun - dt);
+    } else {
+      const dx = player.x - boss.x;
+      const dy = player.y - boss.y;
+      const d = Math.hypot(dx, dy) || 1;
+      boss.x += (dx / d) * act.bossSpeed * dt;
+      boss.y += (dy / d) * act.bossSpeed * dt;
+      if (d < boss.r + player.r + 4 && hitCd <= 0) {
+        hp -= 22;
+        hitCd = 1.1;
+        boss.stun = 0.8;
+        S.SFX.hit();
+        juice.freeze(0.06);
+        juice.shake(13);
+        juice.flash("#ff6b7d", 0.28);
+        juice.floatText(player.x, player.y - 34, "LAG SPIKE! -22", "#ff6b7d", { size: 12 });
+        if (hp <= 0) {
+          finishGame(false, "CONNECTION LOST", "Sir Latency dropped your packets into the void.");
+          return;
+        }
+      }
+    }
+  }
+
+  function render(time) {
+    const act = ACTS[actIdx];
+    ctx.save();
+    ctx.fillStyle = act.bg;
+    ctx.fillRect(0, 0, W, H);
+    juice.applyCamera(ctx, W, H);
+
+    // Act-specific glowing backdrop
+    ctx.save();
+    ctx.strokeStyle = act.accent;
+    ctx.globalAlpha = 0.1;
+    ctx.lineWidth = 2;
+    if (act.deco === "wires") {
+      for (let y = 100; y < H; y += 64) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+    } else if (act.deco === "beams") {
+      for (let i = -2; i < 12; i++) {
+        const off = ((time * 90 + i * 110) % (W + 200)) - 100;
+        ctx.beginPath(); ctx.moveTo(off, 0); ctx.lineTo(off - 160, H); ctx.stroke();
+      }
+    } else {
+      for (let r = 60; r < 520; r += 80) {
+        const rad = ((r + time * 42) % 520);
+        ctx.beginPath(); ctx.arc(router.x, router.y, rad, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // Lag zones
+    lagZones.forEach((z) => {
+      ctx.save();
+      const pulse = 1 + Math.sin(time * 8) * 0.06;
+      const g = ctx.createRadialGradient(z.x, z.y, 6, z.x, z.y, z.r * pulse);
+      g.addColorStop(0, "rgba(255, 107, 125, 0.34)");
+      g.addColorStop(1, "rgba(255, 107, 125, 0.04)");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(z.x, z.y, z.r * pulse, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(255, 107, 125, 0.6)";
+      ctx.setLineDash([7, 7]);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = "rgba(255, 190, 200, 0.85)";
+      ctx.font = '700 8px "Press Start 2P", monospace';
+      ctx.textAlign = "center";
+      ctx.fillText("PING!", z.x, z.y + 3);
+      ctx.restore();
+    });
+
+    // Router Portal
+    ctx.save();
+    const ready = player.carrying.length === 3;
+    ctx.translate(router.x, router.y);
+    ctx.rotate(time * (ready ? 2.4 : 0.7));
+    ctx.strokeStyle = ready ? "#5fd68a" : act.accent;
+    ctx.lineWidth = ready ? 5 : 3;
+    ctx.setLineDash([12, 8]);
+    ctx.beginPath(); ctx.arc(0, 0, router.r + 12, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.rotate(-time * (ready ? 2.4 : 0.7));
+    J.drawRoundedRect(ctx, -28, -20, 56, 40, 9);
+    ctx.fillStyle = ready ? "#1f4736" : "#221e3b";
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = ready ? "#5fd68a" : "#f1eefc";
+    ctx.font = '700 8px "Press Start 2P", monospace';
+    ctx.textAlign = "center";
+    ctx.fillText("ROUTER", 0, 3);
+    ctx.fillText(ready ? "DROP!" : `${player.carrying.length}/3`, 0, -34);
+    ctx.restore();
+
+    // Packet nodes
+    nodes.forEach((n) => {
+      if (n.collected) return;
+      ctx.save();
+      const yOff = Math.sin(n.pulse) * 4;
+      ctx.translate(n.x, n.y + yOff);
+      const col = n.revealed ? n.type.color : "#7b73a8";
+      ctx.fillStyle = n.revealed ? "rgba(255,255,255,0.1)" : "rgba(123,115,168,0.16)";
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 3;
+      J.drawRoundedRect(ctx, -32, -22, 64, 44, 11);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = n.revealed ? col : "#c8c2e6";
+      ctx.font = '700 10px "Press Start 2P", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(n.revealed ? n.type.short : "???", 0, 1);
+      ctx.restore();
+    });
+
+    // Pulse wave visual
+    if (pulseRing) {
+      const a = Math.max(0, pulseRing.life / pulseRing.maxLife);
+      ctx.save();
+      ctx.globalAlpha = a * 0.65;
+      ctx.strokeStyle = act.accent;
+      ctx.lineWidth = 6 * a;
+      ctx.beginPath(); ctx.arc(pulseRing.x, pulseRing.y, pulseRing.r, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Player wizard
+    ctx.save();
+    ctx.translate(player.x, player.y + Math.sin(player.bob) * 2.5);
+    if (hitCd > 0 && Math.floor(hitCd * 14) % 2 === 0) ctx.globalAlpha = 0.45;
+    // Aura when carrying full packet
+    if (player.carrying.length === 3) {
+      ctx.strokeStyle = "#5fd68a";
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 0, 26 + Math.sin(time * 10) * 3, 0, Math.PI * 2); ctx.stroke();
+    }
+    // Orbiting collected parts
+    player.carrying.forEach((p, idx) => {
+      const a = time * 3.8 + (idx * Math.PI * 2) / 3;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(Math.cos(a) * 28, Math.sin(a) * 28, 6.5, 0, Math.PI * 2); ctx.fill();
+    });
+    // Cloak & Wizard Hat
+    ctx.fillStyle = "#3fd8e8";
+    ctx.beginPath(); ctx.arc(0, 6, 15, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#5b4bd6";
+    ctx.strokeStyle = "#f1eefc";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -24); ctx.lineTo(-17, 2); ctx.lineTo(17, 2); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#f4c84a";
+    ctx.beginPath(); ctx.arc(0, -10, 3.2, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // Sir Latency boss
+    ctx.save();
+    ctx.translate(boss.x, boss.y + Math.sin(time * 5) * 4);
+    ctx.fillStyle = boss.stun > 0 ? "#4a4370" : "#ff6b7d";
+    ctx.strokeStyle = boss.stun > 0 ? "#f4c84a" : "#12101f";
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, boss.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Visor / stopwatch hands
+    ctx.fillStyle = "#12101f";
+    ctx.fillRect(-15, -8, 30, 11);
+    ctx.fillStyle = boss.stun > 0 ? "#f4c84a" : "#ff3d68";
+    ctx.fillRect(-10, -5, 7, 5);
+    ctx.fillRect(3, -5, 7, 5);
+    ctx.fillStyle = "#f1eefc";
+    ctx.font = '700 8px "Press Start 2P", monospace';
+    ctx.textAlign = "center";
+    ctx.fillText(boss.stun > 0 ? "STUNNED!" : "SIR LATENCY", 0, -boss.r - 10);
+    ctx.restore();
+
+    // Top HUD strip inside canvas
+    ctx.fillStyle = "rgba(18,16,31,0.78)";
+    ctx.fillRect(0, 0, W, 48);
+    ctx.fillStyle = act.accent;
+    ctx.font = '700 11px "Press Start 2P", monospace';
+    ctx.textAlign = "left";
+    ctx.fillText(`ACT ${actIdx + 1}: ${act.name}  (${actPackets}/${act.packetsNeed})`, 20, 29);
+
+    // Carried slots
+    PART_TYPES.forEach((pt, idx) => {
+      const got = player.carrying.some((c) => c.key === pt.key);
+      const sx = 370 + idx * 96;
+      J.drawRoundedRect(ctx, sx, 11, 86, 26, 7);
+      ctx.fillStyle = got ? pt.color : "#221e3b";
+      ctx.fill();
+      ctx.strokeStyle = got ? "#f1eefc" : "#3a3460";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = got ? "#12101f" : "#8b83b5";
+      ctx.font = '700 8.5px "Press Start 2P", monospace';
+      ctx.textAlign = "center";
+      ctx.fillText(pt.short, sx + 43, 27);
+    });
+
+    // Stability bar
+    ctx.fillStyle = "#a9a3c9";
+    ctx.font = '700 9px "Press Start 2P", monospace';
+    ctx.textAlign = "right";
+    ctx.fillText("STABILITY", W - 180, 28);
+    ctx.fillStyle = "#221e3b";
+    ctx.fillRect(W - 168, 16, 146, 16);
+    const hpPct = J.clamp(hp / 100, 0, 1);
+    ctx.fillStyle = hpPct < 0.35 ? "#ff6b7d" : hpPct < 0.65 ? "#f4c84a" : "#5fd68a";
+    ctx.fillRect(W - 168, 16, 146 * hpPct, 16);
+
+    juice.drawEffects(ctx, W, H);
+    ctx.restore();
+  }
+
+  J.startLoop((dt, t) => { update(dt); render(t); });
+})();
+</script>
+</body>
+</html>
