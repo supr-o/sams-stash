@@ -1,0 +1,532 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wobble Waiter · Sam's Stash</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../assets/css/theme.css">
+<link rel="stylesheet" href="../../assets/css/game-shell.css">
+</head>
+<body class="game-page theme-fun">
+  <header class="game-header">
+    <div class="game-header-left">
+      <a class="back-link" href="../../">◂ STASH</a>
+      <div class="game-title-block">
+        <h1>WOBBLE WAITER</h1>
+        <span class="daily-chip" id="dailyChip">DAILY</span>
+      </div>
+    </div>
+    <div class="game-header-right">
+      <span class="hud-pill accent">TIME <b id="hudTime">0s</b></span>
+      <span class="hud-pill">STACK <b id="hudStack">0</b></span>
+      <span class="hud-pill">BEST <b id="hudBest">0s</b></span>
+      <button class="icon-btn" type="button" data-mute-toggle aria-pressed="false">
+        <span data-mute-icon aria-hidden="true">🔇</span>
+        <span data-mute-label>Muted</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="game-stage-wrap">
+    <div class="stage-frame">
+      <canvas id="gameCanvas" width="960" height="560"></canvas>
+
+      <div class="overlay-screen" id="startOverlay">
+        <div class="overlay-kicker">Balance Arcade · Maximum Regret</div>
+        <h2>WOBBLE WAITER</h2>
+        <p>Slide to catch pancakes, coffee mugs, bowling balls, cats, and a suspiciously confident chicken. Keep the tower upright while <b>banana peels</b> and <b>dogs</b> try to ruin your shift.</p>
+        <div class="overlay-actions">
+          <button class="btn" id="startBtn" type="button" style="--accent:var(--fun)">GRAB THE TRAY ▸</button>
+        </div>
+      </div>
+
+      <div class="overlay-screen hidden" id="endOverlay">
+        <div class="overlay-kicker" id="endKicker">Clean-Up on Aisle 4</div>
+        <h2 id="endTitle">TRAY DOWN!</h2>
+        <p id="endSub">The chicken escaped unscathed.</p>
+        <div class="overlay-stats">
+          <div class="overlay-stat" id="statScoreWrap"><span>Survived</span><strong id="endScore">0s</strong></div>
+          <div class="overlay-stat"><span>Max Stack</span><strong id="endStack">0</strong></div>
+          <div class="overlay-stat"><span>Hazards Dodged</span><strong id="endHazards">0</strong></div>
+        </div>
+        <div class="overlay-actions">
+          <button class="btn" id="retryBtn" type="button" style="--accent:var(--fun)">ANOTHER SHIFT ▸</button>
+          <a class="btn ghost" href="../../">BACK TO STASH</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls-hint">
+      <span><kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd> — Slide waiter</span>
+      <span>Or glide mouse / touch directly across the dining room!</span>
+    </div>
+  </main>
+
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/juice.js"></script>
+<script>
+(() => {
+  "use strict";
+  const S = window.SamStash;
+  const J = window.Juice;
+  const GAME_ID = "wobble-waiter";
+  const isDaily = S.isDailyMode();
+  if (isDaily) document.getElementById("dailyChip").classList.add("on");
+
+  const W = 960, H = 560;
+  const FLOOR_Y = 488;
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = J.setupHiDpiCanvas(canvas, W, H);
+  const juice = new J.JuiceEngine();
+
+  const hudTime = document.getElementById("hudTime");
+  const hudStack = document.getElementById("hudStack");
+  const hudBest = document.getElementById("hudBest");
+  const startOverlay = document.getElementById("startOverlay");
+  const endOverlay = document.getElementById("endOverlay");
+
+  hudBest.textContent = S.formatScore(GAME_ID, S.getState().best[GAME_ID] || 0);
+
+  const ITEM_TYPES = [
+    { kind: "pancakes", label: "PANCAKES", w: 68, h: 24, weight: 1.0, color: "#e3a95c" },
+    { kind: "mug", label: "MUG", w: 36, h: 30, weight: 0.9, color: "#f1eefc" },
+    { kind: "bowling", label: "BOWLING BALL", w: 46, h: 42, weight: 2.3, color: "#9d74ff" },
+    { kind: "cat", label: "CHONKY CAT", w: 58, h: 32, weight: 1.4, color: "#ff8f5c" },
+    { kind: "fishbowl", label: "FISHBOWL", w: 50, h: 36, weight: 1.3, color: "#3fd8e8" },
+    { kind: "chicken", label: "CHICKEN", w: 50, h: 36, weight: 1.5, color: "#ffe27a" }
+  ];
+
+  let rng = S.createGameRng(GAME_ID);
+  let phase = "title";
+  let elapsed = 0;
+  let maxStack = 0;
+  let hazardsDodged = 0;
+  let slipperTimer = 0;
+  let windForce = 0;
+  let windTimer = 0;
+
+  const waiter = { x: W / 2, vx: 0, targetX: null, trayY: 390, w: 120 };
+  let stack = []; // { type, offX, w, h, sway }
+  let tilt = 0; // radians
+  let tiltVel = 0;
+  let falling = [];
+  let debris = [];
+  let hazards = [];
+  let nextDrop = 1.6;
+  let nextHazard = 5.5;
+  const keys = {};
+
+  function startGame() {
+    rng = S.createGameRng(GAME_ID);
+    juice.reset();
+    phase = "playing";
+    elapsed = 0;
+    maxStack = 1;
+    hazardsDodged = 0;
+    slipperTimer = 0;
+    windForce = 0;
+    windTimer = 0;
+    waiter.x = W / 2;
+    waiter.vx = 0;
+    waiter.targetX = null;
+    tilt = 0;
+    tiltVel = 0;
+    stack = [{ type: ITEM_TYPES[0], offX: 0 }];
+    falling = [];
+    debris = [];
+    hazards = [];
+    nextDrop = 1.8;
+    nextHazard = 5.2;
+    startOverlay.classList.add("hidden");
+    endOverlay.classList.add("hidden");
+    S.recordPlay(GAME_ID);
+    S.SFX.coin();
+    syncHud();
+  }
+
+  function syncHud() {
+    hudTime.textContent = `${Math.floor(elapsed)}s`;
+    hudStack.textContent = String(stack.length);
+  }
+
+  function spawnItem() {
+    const t = ITEM_TYPES[Math.floor(rng() * ITEM_TYPES.length)];
+    const x = J.clamp(waiter.x + (rng() - 0.5) * 320, 110, W - 110);
+    falling.push({ type: t, x, y: 40, vy: 110 + rng() * 60, rot: (rng() - 0.5) * 0.4 });
+    nextDrop = Math.max(2.1, 3.6 - elapsed * 0.03) + rng() * 0.9;
+  }
+
+  function spawnHazard() {
+    const kind = rng() < 0.48 ? "banana" : rng() < 0.85 ? "dog" : "wind";
+    if (kind === "wind") {
+      windForce = rng() < 0.5 ? -1 : 1;
+      windTimer = 2.6;
+      S.SFX.whoosh();
+      juice.floatText(W / 2, 120, windForce > 0 ? "DOOR GUST ▸" : "◂ DOOR GUST", "#3fd8e8", { size: 14, life: 1.4 });
+    } else if (kind === "banana") {
+      hazards.push({ kind: "banana", x: 110 + rng() * (W - 220), y: FLOOR_Y - 12, vx: 0, life: 7, r: 22 });
+    } else {
+      const fromLeft = rng() < 0.5;
+      hazards.push({ kind: "dog", x: fromLeft ? -40 : W + 40, y: FLOOR_Y - 20, vx: fromLeft ? 210 : -210, life: 7, r: 28 });
+      S.SFX.squawk();
+    }
+    nextHazard = Math.max(3.8, 6.2 - elapsed * 0.04) + rng() * 1.4;
+  }
+
+  function crashTower(reason) {
+    phase = "end";
+    // Eject all stacked items into chaotic physics debris!
+    let curY = waiter.trayY;
+    stack.forEach((it) => {
+      curY -= it.type.h;
+      debris.push({
+        type: it.type,
+        x: waiter.x + Math.sin(tilt) * (waiter.trayY - curY) + it.offX,
+        y: curY,
+        vx: (rng() - 0.5) * 260 + Math.sin(tilt) * 280,
+        vy: -140 - rng() * 200,
+        rot: tilt,
+        vrot: (rng() - 0.5) * 10
+      });
+    });
+    S.SFX.fail();
+    juice.freeze(0.08);
+    juice.shake(15);
+    juice.flash("#ff6b7d", 0.28);
+
+    const secs = Math.floor(elapsed);
+    const res = S.submitScore(GAME_ID, secs, { daily: isDaily });
+    hudBest.textContent = S.formatScore(GAME_ID, res.best);
+    document.getElementById("endTitle").textContent = res.isNewBest ? "NEW SHIFT RECORD!" : "TRAY DOWN!";
+    document.getElementById("endSub").textContent = reason;
+    document.getElementById("endKicker").textContent = isDaily ? "Daily Menu Ended" : res.isNewBest ? "New Personal Best!" : "Clean-Up on Aisle 4";
+    document.getElementById("endScore").textContent = `${secs}s`;
+    document.getElementById("endStack").textContent = String(maxStack);
+    document.getElementById("endHazards").textContent = String(hazardsDodged);
+    document.getElementById("statScoreWrap").classList.toggle("new-pb", res.isNewBest);
+    endOverlay.classList.remove("hidden");
+  }
+
+  // Controls
+  window.addEventListener("keydown", (e) => {
+    keys[e.key.toLowerCase()] = true;
+    if (phase === "title" && (e.key === " " || e.key === "Enter")) { e.preventDefault(); startGame(); }
+  });
+  window.addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (phase !== "playing") return;
+    const r = canvas.getBoundingClientRect();
+    waiter.targetX = ((e.clientX - r.left) / r.width) * W;
+  });
+  canvas.addEventListener("pointerdown", (e) => {
+    if (phase !== "playing") return;
+    const r = canvas.getBoundingClientRect();
+    waiter.targetX = ((e.clientX - r.left) / r.width) * W;
+  });
+
+  document.getElementById("startBtn").addEventListener("click", startGame);
+  document.getElementById("retryBtn").addEventListener("click", startGame);
+
+  function update(dt) {
+    const frozen = juice.step(dt);
+    // Keep debris tumbling on end screen
+    debris.forEach((d) => {
+      d.vy += 680 * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.rot += d.vrot * dt;
+      if (d.y > FLOOR_Y - 12) {
+        d.y = FLOOR_Y - 12;
+        d.vy *= -0.35;
+        d.vx *= 0.72;
+        d.vrot *= 0.7;
+      }
+    });
+    if (frozen || phase !== "playing") return;
+
+    elapsed += dt;
+    slipperTimer = Math.max(0, slipperTimer - dt);
+    if (windTimer > 0) windTimer = Math.max(0, windTimer - dt);
+    else windForce = 0;
+
+    // Waiter horizontal motion
+    const prevVx = waiter.vx;
+    let move = 0;
+    if (keys["arrowleft"] || keys["a"]) move -= 1;
+    if (keys["arrowright"] || keys["d"]) move += 1;
+    if (move !== 0) {
+      waiter.targetX = null;
+      const spd = 420;
+      const blend = slipperTimer > 0 ? 2.2 : 12;
+      waiter.vx = J.lerp(waiter.vx, move * spd, Math.min(1, dt * blend));
+    } else if (waiter.targetX !== null) {
+      const dx = waiter.targetX - waiter.x;
+      const blend = slipperTimer > 0 ? 2.0 : 10;
+      waiter.vx = J.lerp(waiter.vx, J.clamp(dx * 8, -460, 460), Math.min(1, dt * blend));
+    } else {
+      waiter.vx *= Math.pow(slipperTimer > 0 ? 0.35 : 0.002, dt);
+    }
+
+    waiter.x = J.clamp(waiter.x + waiter.vx * dt, 70, W - 70);
+    const accel = (waiter.vx - prevVx) / Math.max(0.008, dt);
+
+    // Real spring/pendulum tilt physics!
+    let centerOfMassX = 0;
+    let totalWeight = 0;
+    stack.forEach((it, idx) => {
+      const leverage = 1 + idx * 0.25;
+      centerOfMassX += it.offX * it.type.weight * leverage;
+      totalWeight += it.type.weight;
+    });
+    const gravTorque = Math.sin(tilt) * (3.1 + stack.length * 0.28);
+    const comTorque = (centerOfMassX / Math.max(1, totalWeight)) * 0.032;
+    const accelTorque = -accel * 0.00145; // whipping right tilts tower left!
+    const windTorque = windForce * 1.15;
+    const stabilize = -tilt * 1.85; // gentle tray grip
+
+    tiltVel += (gravTorque + comTorque + accelTorque + windTorque + stabilize) * dt;
+    tiltVel *= Math.pow(0.18, dt);
+    tilt += tiltVel * dt;
+
+    if (Math.abs(tilt) >= 0.78) {
+      crashTower(stack.some((i) => i.type.kind === "chicken")
+        ? "The chicken panicked and took the pancakes with it."
+        : "Gravity won that round of physics.");
+      return;
+    }
+
+    // Spawners
+    nextDrop -= dt;
+    if (nextDrop <= 0) spawnItem();
+    nextHazard -= dt;
+    if (nextHazard <= 0) spawnHazard();
+
+    // Update falling items
+    const stackTopY = waiter.trayY - stack.reduce((a, b) => a + b.type.h * 0.88, 0);
+    const topX = waiter.x + Math.sin(tilt) * (waiter.trayY - stackTopY);
+    for (let i = falling.length - 1; i >= 0; i--) {
+      const f = falling[i];
+      f.vy += 310 * dt;
+      f.y += f.vy * dt;
+      f.rot += dt * 1.2;
+
+      if (f.y + f.type.h / 2 >= stackTopY - 8 && f.y <= stackTopY + 34 && Math.abs(f.x - topX) <= 68) {
+        const offX = J.clamp(f.x - topX, -42, 42);
+        stack.push({ type: f.type, offX });
+        maxStack = Math.max(maxStack, stack.length);
+        tiltVel += offX * 0.018 * f.type.weight;
+        if (f.type.kind === "chicken") S.SFX.squawk();
+        else S.SFX.pop(360 + stack.length * 45);
+        juice.freeze(0.025);
+        juice.shake(f.type.kind === "bowling" ? 8 : 4);
+        juice.burst(topX, stackTopY, f.type.color, 10, { speedMin: 40, speedMax: 140 });
+        juice.floatText(topX, stackTopY - 36, `+${f.type.label}`, f.type.color, { size: 9 });
+        if (stack.length >= 8) S.unlockAchievement("chicken-wrangler");
+        falling.splice(i, 1);
+      } else if (f.y > FLOOR_Y + 20) {
+        falling.splice(i, 1);
+      }
+    }
+
+    // Hazards
+    for (let i = hazards.length - 1; i >= 0; i--) {
+      const h = hazards[i];
+      h.x += h.vx * dt;
+      h.life -= dt;
+      if (Math.abs(h.x - waiter.x) < h.r + 22 && h.y > waiter.trayY - 20) {
+        if (h.kind === "banana" && slipperTimer <= 0) {
+          slipperTimer = 2.0;
+          tiltVel += (rng() < 0.5 ? -1 : 1) * 1.9;
+          S.SFX.squash();
+          juice.shake(8);
+          juice.floatText(waiter.x, waiter.trayY - 40, "SLIPPERY!", "#f4c84a", { size: 11 });
+          hazards.splice(i, 1);
+          continue;
+        } else if (h.kind === "dog") {
+          tiltVel += (h.vx > 0 ? 1 : -1) * 2.5;
+          S.SFX.hit();
+          juice.shake(10);
+          juice.floatText(waiter.x, waiter.trayY - 40, "BORK BUMP!", "#ff6b7d", { size: 11 });
+          hazards.splice(i, 1);
+          continue;
+        }
+      }
+      if (h.life <= 0 || h.x < -90 || h.x > W + 90) {
+        hazardsDodged++;
+        hazards.splice(i, 1);
+      }
+    }
+
+    syncHud();
+  }
+
+  function drawItem(type, x, y, rot) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.strokeStyle = "#12101f";
+    ctx.lineWidth = 2.5;
+    if (type.kind === "pancakes") {
+      ctx.fillStyle = "#e3a95c";
+      J.drawRoundedRect(ctx, -34, -12, 68, 24, 9); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ffe27a";
+      ctx.fillRect(-10, -14, 20, 7);
+    } else if (type.kind === "mug") {
+      ctx.fillStyle = "#f1eefc";
+      J.drawRoundedRect(ctx, -18, -15, 34, 30, 6); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = "#f1eefc"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(17, 0, 7, -Math.PI / 2, Math.PI / 2); ctx.stroke();
+      ctx.fillStyle = "#8a5a36"; ctx.fillRect(-13, -10, 24, 6);
+    } else if (type.kind === "bowling") {
+      ctx.fillStyle = "#9d74ff";
+      ctx.beginPath(); ctx.arc(0, 0, 21, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#12101f";
+      ctx.beginPath(); ctx.arc(-6, -6, 3, 0, Math.PI * 2); ctx.arc(5, -6, 3, 0, Math.PI * 2); ctx.arc(0, 2, 3, 0, Math.PI * 2); ctx.fill();
+    } else if (type.kind === "cat") {
+      ctx.fillStyle = "#ff8f5c";
+      J.drawRoundedRect(ctx, -29, -14, 58, 28, 12); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-22, -12); ctx.lineTo(-16, -24); ctx.lineTo(-8, -12);
+      ctx.moveTo(8, -12); ctx.lineTo(16, -24); ctx.lineTo(22, -12); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#12101f";
+      ctx.beginPath(); ctx.arc(-8, -2, 2.8, 0, Math.PI * 2); ctx.arc(8, -2, 2.8, 0, Math.PI * 2); ctx.fill();
+    } else if (type.kind === "fishbowl") {
+      ctx.fillStyle = "rgba(63, 216, 232, 0.55)";
+      ctx.beginPath(); ctx.arc(0, 0, 21, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ff8f5c";
+      ctx.beginPath(); ctx.ellipse(-2, 3, 8, 5, 0, 0, Math.PI * 2); ctx.fill();
+    } else {
+      // Live chicken!
+      ctx.fillStyle = "#fff4dc";
+      ctx.beginPath(); ctx.ellipse(0, 2, 22, 16, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ff6b7d";
+      ctx.beginPath(); ctx.arc(0, -14, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#f4c84a";
+      ctx.beginPath(); ctx.moveTo(19, 0); ctx.lineTo(30, 3); ctx.lineTo(19, 7); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#12101f";
+      ctx.beginPath(); ctx.arc(10, -2, 2.8, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function render(time) {
+    ctx.save();
+    ctx.fillStyle = "#161326";
+    ctx.fillRect(0, 0, W, H);
+    juice.applyCamera(ctx, W, H);
+
+    // Dining room stripes & floor
+    ctx.fillStyle = "rgba(255,255,255,0.025)";
+    for (let x = 0; x < W; x += 80) ctx.fillRect(x, 0, 40, FLOOR_Y);
+    ctx.fillStyle = "#2b2238";
+    ctx.fillRect(0, FLOOR_Y, W, H - FLOOR_Y);
+    ctx.fillStyle = "#4d3c62";
+    ctx.fillRect(0, FLOOR_Y, W, 6);
+
+    // Wind streaks
+    if (windTimer > 0) {
+      ctx.strokeStyle = "rgba(63, 216, 232, 0.35)";
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 8; i++) {
+        const y = 100 + i * 48;
+        const x = ((time * 520 * windForce + i * 170) % W + W) % W;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 70 * windForce, y); ctx.stroke();
+      }
+    }
+
+    // Hazards
+    hazards.forEach((h) => {
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      if (h.kind === "banana") {
+        ctx.strokeStyle = "#f4c84a"; ctx.lineWidth = 8; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.arc(0, 0, 14, 0.2, Math.PI - 0.2); ctx.stroke();
+      } else {
+        const dir = h.vx >= 0 ? 1 : -1;
+        ctx.scale(dir, 1);
+        ctx.fillStyle = "#d99a4e"; ctx.strokeStyle = "#12101f"; ctx.lineWidth = 2.5;
+        J.drawRoundedRect(ctx, -26, -12, 52, 24, 10); ctx.fill(); ctx.stroke();
+        // Ear & nose
+        ctx.fillStyle = "#9c6526";
+        ctx.beginPath(); ctx.ellipse(10, -8, 6, 9, 0.3, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#12101f";
+        ctx.beginPath(); ctx.arc(22, -4, 3.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(14, -5, 2.2, 0, Math.PI * 2); ctx.fill();
+        ctx.scale(dir, 1);
+        ctx.fillStyle = "#f4c84a";
+        ctx.font = '700 8px "Press Start 2P", monospace';
+        ctx.textAlign = "center";
+        ctx.fillText("BORK!", 0, -20);
+      }
+      ctx.restore();
+    });
+
+    // Waiter body
+    ctx.save();
+    ctx.translate(waiter.x, waiter.trayY);
+    // Legs/torso
+    ctx.fillStyle = slipperTimer > 0 ? "#ff8f5c" : "#f1eefc";
+    ctx.strokeStyle = "#12101f"; ctx.lineWidth = 3;
+    J.drawRoundedRect(ctx, -18, 22, 36, 76, 12); ctx.fill(); ctx.stroke();
+    // Head
+    ctx.fillStyle = "#ffe0c2";
+    ctx.beginPath(); ctx.arc(0, 16, 16, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Arm
+    ctx.strokeStyle = "#f1eefc"; ctx.lineWidth = 7; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(0, 34); ctx.lineTo(0, 4); ctx.stroke();
+
+    // Tilting tray & stack!
+    ctx.rotate(tilt);
+    ctx.fillStyle = "#f4c84a";
+    ctx.strokeStyle = "#12101f";
+    ctx.lineWidth = 3;
+    J.drawRoundedRect(ctx, -waiter.w / 2, -6, waiter.w, 12, 6);
+    ctx.fill(); ctx.stroke();
+
+    if (phase === "playing") {
+      let yCursor = -6;
+      stack.forEach((it) => {
+        yCursor -= it.type.h * 0.44;
+        drawItem(it.type, it.offX, yCursor, 0);
+        yCursor -= it.type.h * 0.44;
+      });
+    }
+    ctx.restore();
+
+    // Falling items
+    falling.forEach((f) => {
+      // Warning drop shadow on floor
+      ctx.fillStyle = "rgba(0,0,0,0.28)";
+      ctx.beginPath(); ctx.ellipse(f.x, FLOOR_Y - 2, 24, 6, 0, 0, Math.PI * 2); ctx.fill();
+      drawItem(f.type, f.x, f.y, f.rot);
+    });
+
+    // Crash debris
+    debris.forEach((d) => drawItem(d.type, d.x, d.y, d.rot));
+
+    // Tilt warning arc above waiter
+    if (phase === "playing") {
+      const danger = J.clamp(Math.abs(tilt) / 0.78, 0, 1);
+      ctx.fillStyle = "rgba(255,255,255,0.08)";
+      J.drawRoundedRect(ctx, W / 2 - 120, 20, 240, 14, 7); ctx.fill();
+      ctx.fillStyle = danger > 0.7 ? "#ff6b7d" : danger > 0.45 ? "#f4c84a" : "#5fd68a";
+      const barW = Math.max(8, danger * 116);
+      ctx.fillRect(tilt >= 0 ? W / 2 : W / 2 - barW, 22, barW, 10);
+      ctx.fillStyle = "#a9a3c9";
+      ctx.font = '700 8px "Press Start 2P", monospace';
+      ctx.textAlign = "center";
+      ctx.fillText("TILT METER", W / 2, 50);
+    }
+
+    juice.drawEffects(ctx, W, H);
+    ctx.restore();
+  }
+
+  J.startLoop((dt, t) => { update(dt); render(t); });
+})();
+</script>
+</body>
+</html>
