@@ -1,0 +1,519 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Who Wants to Be Rich? Database Edition · Sam's Stash</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../assets/css/theme.css">
+<link rel="stylesheet" href="../../assets/css/game-shell.css">
+<style>
+  .quiz-shell {
+    position: relative;
+    width: min(1020px, 100%);
+    display: grid;
+    grid-template-columns: 1fr 228px;
+    gap: 16px;
+    align-items: stretch;
+  }
+  @media (max-width: 820px) {
+    .quiz-shell { grid-template-columns: 1fr; }
+  }
+  .quiz-stage {
+    position: relative;
+    background: radial-gradient(circle at 50% 0%, rgba(63, 216, 232, 0.16), transparent 58%), #17142b;
+    border: 3px solid var(--line);
+    border-radius: 20px;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-height: 490px;
+    overflow: hidden;
+    box-shadow: 0 22px 60px rgba(0,0,0,0.52);
+  }
+  #fxCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .lifelines {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    z-index: 2;
+  }
+  .ll-group { display: flex; gap: 8px; flex-wrap: wrap; }
+  .ll-btn {
+    font-family: var(--pixel);
+    font-size: 8.5px;
+    padding: 10px 12px;
+    border-radius: 999px;
+    border: 2px solid var(--cs);
+    background: rgba(63, 216, 232, 0.1);
+    color: var(--cs);
+    cursor: pointer;
+    transition: transform 0.12s, background 0.15s;
+  }
+  .ll-btn:hover:not(:disabled) { background: var(--cs); color: #12101f; transform: translateY(-2px); }
+  .ll-btn:disabled { opacity: 0.3; text-decoration: line-through; cursor: not-allowed; }
+  .walk-btn {
+    font-family: var(--pixel);
+    font-size: 8px;
+    padding: 9px 11px;
+    border-radius: 10px;
+    border: 1.5px solid var(--fun);
+    background: transparent;
+    color: var(--fun);
+    cursor: pointer;
+  }
+  .walk-btn:hover { background: var(--fun); color: #12101f; }
+
+  .q-tier {
+    font-family: var(--pixel);
+    font-size: 9px;
+    color: var(--fun);
+    letter-spacing: 0.7px;
+  }
+  .q-box {
+    background: var(--card);
+    border: 2px solid var(--line-bright);
+    border-radius: 16px;
+    padding: 20px 22px;
+    z-index: 2;
+  }
+  .q-box h2 {
+    margin: 8px 0 0;
+    font-size: clamp(18px, 2.6vw, 23px);
+    line-height: 1.35;
+  }
+  .q-code {
+    margin-top: 10px;
+    background: #0f0d1c;
+    border: 1.5px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 13px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    color: #9cecf5;
+    overflow-x: auto;
+  }
+  .options-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    z-index: 2;
+  }
+  @media (max-width: 580px) { .options-grid { grid-template-columns: 1fr; } }
+  .opt-btn {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    text-align: left;
+    padding: 15px 16px;
+    border-radius: 14px;
+    border: 2px solid var(--line);
+    background: var(--bg-2);
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: transform 0.12s, border-color 0.15s, background 0.15s;
+  }
+  .opt-btn:hover:not(:disabled) { border-color: var(--cs); transform: translateY(-2px); background: var(--card-hover); }
+  .opt-btn:disabled { cursor: default; }
+  .opt-btn.eliminated { opacity: 0.16; transform: scale(0.96); }
+  .opt-btn.locked { border-color: var(--fun); background: rgba(244, 200, 74, 0.22); animation: lockPulse 0.45s ease infinite alternate; }
+  .opt-btn.correct { border-color: var(--accent-mint); background: rgba(95, 214, 138, 0.25); animation: none; }
+  .opt-btn.wrong { border-color: var(--accent-hot); background: rgba(255, 107, 125, 0.24); animation: none; }
+  @keyframes lockPulse { from { box-shadow: 0 0 0 0 rgba(244,200,74,0.2); } to { box-shadow: 0 0 18px 2px rgba(244,200,74,0.5); } }
+  .opt-letter {
+    font-family: var(--pixel);
+    font-size: 10px;
+    color: var(--fun);
+    padding-top: 3px;
+    flex: none;
+  }
+
+  .assistant-box {
+    display: none;
+    background: #141126;
+    border: 2px solid var(--accent-violet);
+    border-radius: 14px;
+    padding: 13px 16px;
+    font-size: 14px;
+    color: var(--text);
+    z-index: 2;
+  }
+  .assistant-box.show { display: block; }
+  .assistant-box strong { color: var(--accent-violet); font-family: var(--pixel); font-size: 8.5px; display: block; margin-bottom: 6px; }
+  .poll-bars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; align-items: end; height: 76px; margin-top: 8px; }
+  .poll-col { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+  .poll-bar { width: 100%; background: linear-gradient(180deg, var(--cs), #3b7de8); border-radius: 6px 6px 0 0; transition: height 0.5s cubic-bezier(0.2, 0.9, 0.25, 1); min-height: 4px; }
+  .poll-label { font-family: var(--pixel); font-size: 8px; color: var(--muted); }
+
+  .ladder {
+    background: #151226;
+    border: 3px solid var(--line);
+    border-radius: 20px;
+    padding: 12px 10px;
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: space-between;
+    gap: 2px;
+  }
+  .rung {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-family: var(--pixel);
+    font-size: 8.5px;
+    color: var(--muted);
+  }
+  .rung.safe { color: #f1eefc; }
+  .rung.done { color: var(--accent-mint); }
+  .rung.current {
+    background: var(--fun);
+    color: #12101f;
+    box-shadow: 0 0 14px rgba(244, 200, 74, 0.45);
+  }
+</style>
+</head>
+<body class="game-page">
+  <header class="game-header">
+    <div class="game-header-left">
+      <a class="back-link" href="../../">◂ STASH</a>
+      <div class="game-title-block">
+        <h1>WHO WANTS TO BE RICH?</h1>
+        <span class="daily-chip" id="dailyChip">DAILY</span>
+      </div>
+    </div>
+    <div class="game-header-right">
+      <span class="hud-pill accent">BANK <b id="hudBank">$0</b></span>
+      <span class="hud-pill">BEST <b id="hudBest">$0</b></span>
+      <button class="icon-btn" type="button" data-mute-toggle aria-pressed="false">
+        <span data-mute-icon aria-hidden="true">🔇</span>
+        <span data-mute-label>Muted</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="game-stage-wrap">
+    <div class="quiz-shell">
+      <div class="quiz-stage">
+        <canvas id="fxCanvas" width="760" height="520"></canvas>
+
+        <div class="lifelines">
+          <div class="ll-group">
+            <button class="ll-btn" id="ll5050" type="button">50:50</button>
+            <button class="ll-btn" id="llRoom" type="button">ASK ROOM</button>
+            <button class="ll-btn" id="llDba" type="button">PHONE DBA</button>
+          </div>
+          <button class="walk-btn" id="walkBtn" type="button">WALK AWAY</button>
+        </div>
+
+        <div class="q-box">
+          <div class="q-tier" id="qTier">QUESTION 1 · FOR $100</div>
+          <h2 id="qText">Ready to climb the normalization ladder?</h2>
+          <pre class="q-code" id="qCode" hidden></pre>
+        </div>
+
+        <div class="assistant-box" id="assistantBox">
+          <strong id="assistantTitle">LIFELINE</strong>
+          <div id="assistantContent"></div>
+        </div>
+
+        <div class="options-grid" id="optionsGrid"></div>
+
+        <div class="overlay-screen" id="startOverlay">
+          <div class="overlay-kicker">A3 · Database Edition</div>
+          <h2>WHO WANTS TO BE RICH?</h2>
+          <p>Climb 12 rungs from <b>$100</b> to <b>$1,000,000</b> in completely fictional prestige by mastering 1NF, 2NF, 3NF, keys, and SQL. Safe havens at <b>$1,000</b> and <b>$32,000</b>.</p>
+          <div class="overlay-actions">
+            <button class="btn" id="startBtn" type="button" style="--accent:var(--cs)">TAKE THE HOT SEAT ▸</button>
+          </div>
+        </div>
+
+        <div class="overlay-screen hidden" id="endOverlay">
+          <div class="overlay-kicker" id="endKicker">Game Over</div>
+          <h2 id="endTitle">$0</h2>
+          <p id="endSub">Better luck normalizing next time.</p>
+          <div class="overlay-stats">
+            <div class="overlay-stat" id="statScoreWrap"><span>Take Home</span><strong id="endScore">$0</strong></div>
+            <div class="overlay-stat"><span>Answered</span><strong id="endCount">0/12</strong></div>
+          </div>
+          <div class="overlay-actions">
+            <button class="btn" id="retryBtn" type="button" style="--accent:var(--cs)">PLAY AGAIN ▸</button>
+            <a class="btn ghost" href="../../">BACK TO STASH</a>
+          </div>
+        </div>
+      </div>
+
+      <aside class="ladder" id="ladder" aria-label="Prize ladder"></aside>
+    </div>
+  </main>
+
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/juice.js"></script>
+<script>
+(() => {
+  "use strict";
+  const S = window.SamStash;
+  const J = window.Juice;
+  const GAME_ID = "db-millionaire";
+  const isDaily = S.isDailyMode();
+  if (isDaily) document.getElementById("dailyChip").classList.add("on");
+
+  const LADDER = [100, 250, 500, 1000, 2000, 4000, 8000, 16000, 32000, 125000, 500000, 1000000];
+  const SAFE_INDEXES = new Set([3, 8]);
+
+  const QUESTIONS = [
+    // Easy (tier 0)
+    { tier: 0, q: "Which requirement defines First Normal Form (1NF)?", opts: ["Atomic values & no repeating groups", "No foreign keys allowed", "Only integer columns", "At least three tables"], a: 0, hint: "Think single cell, single value. Comma-separated lists make me cry." },
+    { tier: 0, q: "A column that uniquely identifies each row in its table is called a:", opts: ["Composite index", "Primary Key", "Null Marker", "Alias"], a: 1, hint: "Every row gets its own non-null ID badge." },
+    { tier: 0, q: "Which SQL keyword removes duplicate rows from a query result?", opts: ["UNIQUE", "DISTINCT", "FILTER", "ONLY"], a: 1, hint: "Sounds like 'clearly different'. SELECT ___ city FROM Users;" },
+    { tier: 0, q: "Which clause filters rows BEFORE grouping in SQL?", opts: ["WHERE", "ORDER BY", "HAVING", "LIMIT"], a: 0, hint: "HAVING comes after GROUP BY. You want the classic one." },
+    { tier: 0, q: "A table stores PhoneNumbers as '555-0100, 555-0199' in one cell. Which normal form does this violate?", opts: ["1NF", "2NF", "3NF", "BCNF"], a: 0, hint: "Multiple values stuffed in one cell? That's the very first rule." },
+    { tier: 0, q: "In an ER diagram, what does a foreign key enforce between two tables?", opts: ["Referential integrity", "Faster Wi-Fi", "Image compression", "Random ordering"], a: 0, hint: "Stops orphan orders from pointing at ghosts." },
+    // Medium (tier 1)
+    { tier: 1, q: "To be in Second Normal Form (2NF), a table must already be in 1NF and have no:", opts: ["Foreign keys", "Partial dependencies on a composite key", "VARCHAR columns", "Duplicate column names"], a: 1, hint: "Only matters when your primary key has two or more columns." },
+    { tier: 1, q: "Which anomaly happens when deleting a student also erases the only record of their course?", opts: ["Update anomaly", "Deletion anomaly", "Join anomaly", "Schema leak"], a: 1, hint: "The clue is literally inside the verb 'deleting'." },
+    { tier: 1, q: "A many-to-many relationship between Students and Clubs is normally resolved using a:", opts: ["Bigger text field", "Junction (linking) table", "Single boolean column", "Duplicate table"], a: 1, hint: "Put a table in the middle holding both foreign keys." },
+    { tier: 1, q: "What does this SQL query return?", code: "SELECT dept, COUNT(*) FROM Staff GROUP BY dept HAVING COUNT(*) > 5;", opts: ["All staff rows with ID > 5", "Departments with more than 5 staff", "The 5th department alphabetically", "Total staff minus 5"], a: 1, hint: "HAVING filters the groups created by GROUP BY." },
+    { tier: 1, q: "Which SQL join keeps ALL rows from the left table and fills unmatched right columns with NULL?", opts: ["INNER JOIN", "LEFT OUTER JOIN", "CROSS JOIN", "SELF JOIN"], a: 1, hint: "Left side stays completely intact." },
+    { tier: 1, q: "If OrderDetails has composite PK (OrderID, ProductID), which column violates 2NF if placed there?", opts: ["Quantity", "UnitPriceAtSale", "ProductName", "LineTotal"], a: 2, hint: "Which fact depends ONLY on ProductID, not on which order it's in?" },
+    // Hard (tier 2)
+    { tier: 2, q: "Third Normal Form (3NF) specifically eliminates which type of dependency?", opts: ["Primary dependencies", "Transitive dependencies (non-key → non-key)", "Reflexive keys", "Aggregate functions"], a: 1, hint: "The classic mantra: the key, the whole key, and nothing but the key." },
+    { tier: 2, q: "Table Employee(EmpID, DeptID, DeptHead) has EmpID as PK. Why does it fail 3NF?", opts: ["EmpID is not an integer", "DeptHead depends on DeptID (transitive)", "Two columns start with Dept", "It has fewer than 5 columns"], a: 1, hint: "EmpID → DeptID → DeptHead is a classic chain." },
+    { tier: 2, q: "Which statement about a candidate key is TRUE?", opts: ["A table can have only one", "It must contain a NULL", "It is minimal and uniquely identifies each row", "It must be a foreign key"], a: 2, hint: "One candidate wins the election to be Primary Key." },
+    { tier: 2, q: "Which SQL clause sorts output from highest salary to lowest?", opts: ["GROUP BY salary DESC", "ORDER BY salary DESC", "SORT salary HIGH", "RANK BY salary UP"], a: 1, hint: "DESC stands for descending." },
+    { tier: 2, q: "What happens if you run UPDATE Students SET grade='A' without a WHERE clause?", opts: ["Syntax error", "Only the first row changes", "Every row in Students gets 'A'", "Nothing changes"], a: 2, hint: "Every DBA has a horror story about forgetting WHERE." },
+    { tier: 2, q: "Splitting a bloated table into 3NF mainly reduces:", opts: ["Data redundancy and update anomalies", "Number of primary keys", "Need for relationships", "Query readability in English"], a: 0, hint: "Store each fact in exactly one place so updates stay consistent." }
+  ];
+
+  const fxCanvas = document.getElementById("fxCanvas");
+  const fxCtx = J.setupHiDpiCanvas(fxCanvas, 760, 520);
+  const juice = new J.JuiceEngine();
+
+  let rng = S.createGameRng(GAME_ID);
+  let deck = [];
+  let idx = 0;
+  let locked = false;
+  let bank = 0;
+  let used5050 = false, usedRoom = false, usedDba = false;
+
+  const hudBank = document.getElementById("hudBank");
+  const hudBest = document.getElementById("hudBest");
+  const ladderEl = document.getElementById("ladder");
+  const optionsGrid = document.getElementById("optionsGrid");
+  const assistantBox = document.getElementById("assistantBox");
+
+  hudBest.textContent = S.formatScore(GAME_ID, S.getState().best[GAME_ID] || 0);
+
+  function shuffle(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  function renderLadder() {
+    ladderEl.innerHTML = LADDER.map((amt, i) => {
+      const cls = ["rung"];
+      if (SAFE_INDEXES.has(i)) cls.push("safe");
+      if (i < idx) cls.push("done");
+      if (i === idx) cls.push("current");
+      return `<div class="${cls.join(" ")}"><span>${i + 1}</span><span>$${amt.toLocaleString("en-US")}</span></div>`;
+    }).join("");
+  }
+
+  function startGame() {
+    rng = S.createGameRng(GAME_ID);
+    juice.reset();
+    const t0 = shuffle(QUESTIONS.filter((q) => q.tier === 0)).slice(0, 4);
+    const t1 = shuffle(QUESTIONS.filter((q) => q.tier === 1)).slice(0, 4);
+    const t2 = shuffle(QUESTIONS.filter((q) => q.tier === 2)).slice(0, 4);
+    deck = t0.concat(t1, t2);
+    idx = 0;
+    bank = 0;
+    locked = false;
+    used5050 = usedRoom = usedDba = false;
+    document.getElementById("ll5050").disabled = false;
+    document.getElementById("llRoom").disabled = false;
+    document.getElementById("llDba").disabled = false;
+    hudBank.textContent = "$0";
+    document.getElementById("startOverlay").classList.add("hidden");
+    document.getElementById("endOverlay").classList.add("hidden");
+    S.recordPlay(GAME_ID);
+    S.SFX.coin();
+    showQuestion();
+  }
+
+  function showQuestion() {
+    const q = deck[idx];
+    locked = false;
+    assistantBox.classList.remove("show");
+    document.getElementById("qTier").textContent = `QUESTION ${idx + 1} OF 12 · FOR $${LADDER[idx].toLocaleString("en-US")}`;
+    document.getElementById("qText").textContent = q.q;
+    const codeEl = document.getElementById("qCode");
+    if (q.code) {
+      codeEl.textContent = q.code;
+      codeEl.hidden = false;
+    } else {
+      codeEl.hidden = true;
+    }
+    const letters = ["A", "B", "C", "D"];
+    optionsGrid.innerHTML = q.opts.map((opt, i) => `
+      <button class="opt-btn" type="button" data-idx="${i}">
+        <span class="opt-letter">${letters[i]}:</span>
+        <span>${opt}</span>
+      </button>
+    `).join("");
+    optionsGrid.querySelectorAll(".opt-btn").forEach((btn) => {
+      btn.addEventListener("click", () => pickAnswer(Number(btn.dataset.idx), btn));
+    });
+    renderLadder();
+  }
+
+  function pickAnswer(choice, btnEl) {
+    if (locked) return;
+    locked = true;
+    const q = deck[idx];
+    const buttons = optionsGrid.querySelectorAll(".opt-btn");
+    buttons.forEach((b) => (b.disabled = true));
+    btnEl.classList.add("locked");
+    S.SFX.pop(320);
+
+    setTimeout(() => {
+      btnEl.classList.remove("locked");
+      if (choice === q.a) {
+        btnEl.classList.add("correct");
+        bank = LADDER[idx];
+        hudBank.textContent = "$" + bank.toLocaleString("en-US");
+        S.SFX.perfect(idx + 1);
+        juice.burst(380, 220, ["#5fd68a", "#f4c84a", "#3fd8e8"], idx >= 8 ? 34 : 20, { shape: "star", speedMin: 90, speedMax: 280, gravity: 240 });
+        juice.floatText(380, 170, `+$${bank.toLocaleString("en-US")}`, "#f4c84a", { size: 17 });
+        if (bank >= 16000) S.unlockAchievement("dba-material");
+
+        setTimeout(() => {
+          idx++;
+          if (idx >= LADDER.length) {
+            finishGame(bank, 12, "MILLIONAIRE DBA!", "Your tables are spotless and your coffee is cold.");
+          } else {
+            showQuestion();
+          }
+        }, 950);
+      } else {
+        btnEl.classList.add("wrong");
+        buttons[q.a].classList.add("correct");
+        S.SFX.fail();
+        juice.shake(11);
+        juice.flash("#ff6b7d", 0.22);
+        let safeAmt = 0;
+        if (idx > 8) safeAmt = LADDER[8];
+        else if (idx > 3) safeAmt = LADDER[3];
+        setTimeout(() => {
+          finishGame(safeAmt, idx, "TABLE CORRUPTED", `Wrong answer! You drop back to your safe haven of $${safeAmt.toLocaleString("en-US")}.`);
+        }, 1250);
+      }
+    }, 620);
+  }
+
+  function finishGame(finalCash, answered, title, sub) {
+    const res = S.submitScore(GAME_ID, finalCash, { daily: isDaily });
+    hudBest.textContent = S.formatScore(GAME_ID, res.best);
+    document.getElementById("endTitle").textContent = title;
+    document.getElementById("endSub").textContent = sub;
+    document.getElementById("endKicker").textContent = finalCash === 1000000 ? "Jackpot!" : res.isNewBest ? "New Personal Best!" : "Run Complete";
+    document.getElementById("endScore").textContent = "$" + finalCash.toLocaleString("en-US");
+    document.getElementById("endCount").textContent = `${answered}/12`;
+    document.getElementById("statScoreWrap").classList.toggle("new-pb", res.isNewBest);
+    document.getElementById("endOverlay").classList.remove("hidden");
+    if (finalCash >= 32000) S.SFX.achievement();
+  }
+
+  // Lifelines
+  document.getElementById("ll5050").addEventListener("click", function () {
+    if (used5050 || locked) return;
+    used5050 = true;
+    this.disabled = true;
+    const q = deck[idx];
+    const wrongs = shuffle([0, 1, 2, 3].filter((i) => i !== q.a)).slice(0, 2);
+    const buttons = optionsGrid.querySelectorAll(".opt-btn");
+    wrongs.forEach((w) => {
+      buttons[w].disabled = true;
+      buttons[w].classList.add("eliminated");
+    });
+    S.SFX.whoosh();
+  });
+
+  document.getElementById("llRoom").addEventListener("click", function () {
+    if (usedRoom || locked) return;
+    usedRoom = true;
+    this.disabled = true;
+    const q = deck[idx];
+    const pcts = [0, 0, 0, 0];
+    const main = Math.round((idx < 4 ? 66 : idx < 8 ? 54 : 44) + rng() * 14);
+    pcts[q.a] = main;
+    let rem = 100 - main;
+    const others = [0, 1, 2, 3].filter((i) => i !== q.a);
+    others.forEach((o, k) => {
+      const share = k === others.length - 1 ? rem : Math.floor(rng() * (rem * 0.65));
+      pcts[o] = share;
+      rem -= share;
+    });
+    document.getElementById("assistantTitle").textContent = "ASK THE ROOM (CONFIDENTLY MOSTLY RIGHT)";
+    const letters = ["A", "B", "C", "D"];
+    document.getElementById("assistantContent").innerHTML = `<div class="poll-bars">` +
+      pcts.map((p, i) => `
+        <div class="poll-col">
+          <div style="font-size:11px;color:var(--text)">${p}%</div>
+          <div class="poll-bar" style="height:${Math.max(5, p * 0.6)}px"></div>
+          <div class="poll-label">${letters[i]}</div>
+        </div>
+      `).join("") + `</div>`;
+    assistantBox.classList.add("show");
+    S.SFX.pop(540);
+  });
+
+  document.getElementById("llDba").addEventListener("click", function () {
+    if (usedDba || locked) return;
+    usedDba = true;
+    this.disabled = true;
+    const q = deck[idx];
+    document.getElementById("assistantTitle").textContent = "TIRED DBA (ON 4TH ESPRESSO)";
+    document.getElementById("assistantContent").textContent = `"${q.hint}"`;
+    assistantBox.classList.add("show");
+    S.SFX.ding();
+  });
+
+  document.getElementById("walkBtn").addEventListener("click", () => {
+    if (locked || !deck.length) return;
+    S.SFX.coin();
+    finishGame(bank, idx, "WALKED AWAY", `Smart move! You cashed out with $${bank.toLocaleString("en-US")} before touching production.`);
+  });
+
+  document.getElementById("startBtn").addEventListener("click", startGame);
+  document.getElementById("retryBtn").addEventListener("click", startGame);
+  renderLadder();
+
+  J.startLoop((dt) => {
+    juice.step(dt);
+    fxCtx.clearRect(0, 0, 760, 520);
+    juice.drawEffects(fxCtx, 760, 520);
+  });
+})();
+</script>
+</body>
+</html>
