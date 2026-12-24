@@ -1,0 +1,386 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One More Run · Sam's Stash</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../assets/css/theme.css">
+<link rel="stylesheet" href="../../assets/css/game-shell.css">
+</head>
+<body class="game-page theme-fun">
+  <header class="game-header">
+    <div class="game-header-left">
+      <a class="back-link" href="../../">◂ STASH</a>
+      <div class="game-title-block">
+        <h1>ONE MORE RUN</h1>
+        <span class="daily-chip" id="dailyChip">DAILY</span>
+      </div>
+    </div>
+    <div class="game-header-right">
+      <span class="hud-pill accent">SCORE <b id="hudScore">0</b></span>
+      <span class="hud-pill">STREAK <b id="hudStreak">0</b></span>
+      <span class="hud-pill">BEST <b id="hudBest">0</b></span>
+      <button class="icon-btn" type="button" data-mute-toggle aria-pressed="false">
+        <span data-mute-icon aria-hidden="true">🔇</span>
+        <span data-mute-label>Muted</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="game-stage-wrap">
+    <div class="stage-frame">
+      <canvas id="gameCanvas" width="960" height="560"></canvas>
+
+      <div class="overlay-screen" id="startOverlay">
+        <div class="overlay-kicker">One-Tap Orbital Arcade</div>
+        <h2>ONE MORE RUN</h2>
+        <p>Your aim sweeps smoothly around the ring. Tap <b>SPACE</b> or <b>Click</b> to sling into the next burning-fuse ring. Hit the bright inner core for <b>PERFECT</b> streaks!</p>
+        <div class="overlay-actions">
+          <button class="btn" id="startBtn" type="button" style="--accent:var(--fun)">DROP IN ▸</button>
+        </div>
+      </div>
+
+      <div class="overlay-screen hidden" id="endOverlay">
+        <div class="overlay-kicker" id="endKicker">Missed by a Pixel</div>
+        <h2 id="endTitle">SO... ONE MORE?</h2>
+        <p id="endSub">Definitely felt like a lag spike.</p>
+        <div class="overlay-stats">
+          <div class="overlay-stat" id="statScoreWrap"><span>Score</span><strong id="endScore">0</strong></div>
+          <div class="overlay-stat"><span>Best Streak</span><strong id="endStreak">0</strong></div>
+          <div class="overlay-stat"><span>Rings Cleared</span><strong id="endRings">0</strong></div>
+        </div>
+        <div class="overlay-actions">
+          <button class="btn" id="retryBtn" type="button" style="--accent:var(--fun)">ONE MORE ▸</button>
+          <a class="btn ghost" href="../../">BACK TO STASH</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls-hint">
+      <span><kbd>SPACE</kbd> / Click / Tap — Launch to next ring</span>
+      <span>Instant restart after a miss with <kbd>SPACE</kbd></span>
+    </div>
+  </main>
+
+<script src="../../assets/js/core.js"></script>
+<script src="../../assets/js/juice.js"></script>
+<script>
+(() => {
+  "use strict";
+  const S = window.SamStash;
+  const J = window.Juice;
+  const GAME_ID = "one-more-run";
+  const isDaily = S.isDailyMode();
+  if (isDaily) document.getElementById("dailyChip").classList.add("on");
+
+  const W = 960, H = 560;
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = J.setupHiDpiCanvas(canvas, W, H);
+  const juice = new J.JuiceEngine();
+
+  const hudScore = document.getElementById("hudScore");
+  const hudStreak = document.getElementById("hudStreak");
+  const hudBest = document.getElementById("hudBest");
+  const startOverlay = document.getElementById("startOverlay");
+  const endOverlay = document.getElementById("endOverlay");
+
+  hudBest.textContent = S.formatScore(GAME_ID, S.getState().best[GAME_ID] || 0);
+
+  let rng = S.createGameRng(GAME_ID);
+  let phase = "title"; // title | playing | end
+  let score = 0;
+  let ringsCleared = 0;
+  let streak = 0;
+  let bestStreak = 0;
+  let endCooldown = 0;
+
+  let curRing = null;
+  let nextRing = null;
+  let orb = { x: 0, y: 0, vx: 0, vy: 0, flying: false, trail: [] };
+  let aimAngle = 0;
+  let aimDir = 1;
+  let camX = 0, camY = 0;
+  let stars = [];
+
+  for (let i = 0; i < 65; i++) {
+    stars.push({ x: Math.random() * 1400, y: Math.random() * 900, s: 1 + Math.random() * 2.2, a: 0.15 + Math.random() * 0.4 });
+  }
+
+  function makeNextRing(fromRing) {
+    const dist = 210 + Math.min(130, ringsCleared * 5) + rng() * 90;
+    const baseAngle = (rng() - 0.5) * 1.15; // generally forward to the right
+    const r = Math.max(30, 52 - ringsCleared * 0.6 + (rng() - 0.5) * 8);
+    const fuseMax = Math.max(2.3, 4.6 - ringsCleared * 0.06);
+    return {
+      x: fromRing.x + Math.cos(baseAngle) * dist,
+      y: fromRing.y + Math.sin(baseAngle) * dist,
+      r,
+      fuse: fuseMax,
+      fuseMax,
+      driftAmp: ringsCleared >= 4 ? (rng() < 0.5 ? 24 + rng() * 22 : 0) : 0,
+      driftSpd: 1.5 + rng() * 1.4,
+      driftPhase: rng() * Math.PI * 2,
+      baseY: fromRing.y + Math.sin(baseAngle) * dist
+    };
+  }
+
+  function syncHud() {
+    hudScore.textContent = String(score);
+    hudStreak.textContent = String(streak);
+  }
+
+  function startGame() {
+    rng = S.createGameRng(GAME_ID);
+    juice.reset();
+    phase = "playing";
+    score = 0;
+    ringsCleared = 0;
+    streak = 0;
+    bestStreak = 0;
+    curRing = { x: 0, y: 0, r: 54, fuse: 99, fuseMax: 99, driftAmp: 0, baseY: 0 };
+    nextRing = makeNextRing(curRing);
+    orb = { x: curRing.x, y: curRing.y, vx: 0, vy: 0, flying: false, trail: [] };
+    aimAngle = Math.atan2(nextRing.y - curRing.y, nextRing.x - curRing.x) - 0.45;
+    aimDir = 1;
+    camX = (curRing.x + nextRing.x) / 2;
+    camY = (curRing.y + nextRing.y) / 2;
+    startOverlay.classList.add("hidden");
+    endOverlay.classList.add("hidden");
+    S.recordPlay(GAME_ID);
+    S.SFX.coin();
+    syncHud();
+  }
+
+  function launch() {
+    if (phase === "title") { startGame(); return; }
+    if (phase === "end" && endCooldown <= 0) { startGame(); return; }
+    if (phase !== "playing" || orb.flying) return;
+
+    const spd = 920 + Math.min(260, ringsCleared * 9);
+    orb.flying = true;
+    orb.vx = Math.cos(aimAngle) * spd;
+    orb.vy = Math.sin(aimAngle) * spd;
+    orb.trail = [];
+    S.SFX.whoosh();
+    juice.burst(curRing.x, curRing.y, "#f4c84a", 10, { angle: aimAngle + Math.PI, spread: 0.9, speedMin: 60, speedMax: 190, gravity: 0 });
+  }
+
+  function crash(reason) {
+    phase = "end";
+    endCooldown = 0.4;
+    S.SFX.fail();
+    juice.freeze(0.08);
+    juice.shake(15);
+    juice.flash("#ff6b7d", 0.3);
+    juice.burst(orb.x - camX + W / 2, orb.y - camY + H / 2, ["#ff6b7d", "#f4c84a", "#f1eefc"], 28, { speedMin: 90, speedMax: 320, gravity: 240 });
+
+    const res = S.submitScore(GAME_ID, score, { daily: isDaily });
+    hudBest.textContent = S.formatScore(GAME_ID, res.best);
+    document.getElementById("endTitle").textContent = res.isNewBest ? "NEW RECORD!" : "SO... ONE MORE?";
+    document.getElementById("endSub").textContent = reason;
+    document.getElementById("endKicker").textContent = isDaily ? "Daily Rings Ended" : res.isNewBest ? "New Personal Best!" : "Run Over";
+    document.getElementById("endScore").textContent = String(score);
+    document.getElementById("endStreak").textContent = String(bestStreak);
+    document.getElementById("endRings").textContent = String(ringsCleared);
+    document.getElementById("statScoreWrap").classList.toggle("new-pb", res.isNewBest);
+    endOverlay.classList.remove("hidden");
+  }
+
+  canvas.addEventListener("pointerdown", launch);
+  window.addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    if (e.key === " " || e.key === "Enter") { e.preventDefault(); launch(); }
+  });
+  document.getElementById("startBtn").addEventListener("click", startGame);
+  document.getElementById("retryBtn").addEventListener("click", startGame);
+
+  function update(dt, time) {
+    endCooldown = Math.max(0, endCooldown - dt);
+    const frozen = juice.step(dt);
+    if (frozen || phase !== "playing") return;
+
+    // Gentle ring drift on later rings
+    if (nextRing.driftAmp > 0) {
+      nextRing.y = nextRing.baseY + Math.sin(time * nextRing.driftSpd + nextRing.driftPhase) * nextRing.driftAmp;
+    }
+
+    // Fuse countdown
+    nextRing.fuse -= dt;
+    if (nextRing.fuse <= 0 && !orb.flying) {
+      crash("The ring fuse burned out. Classic hesitation.");
+      return;
+    }
+
+    // Smooth camera tracking ahead of both rings
+    const targetCamX = (curRing.x * 0.42 + nextRing.x * 0.58);
+    const targetCamY = (curRing.y * 0.42 + nextRing.y * 0.58);
+    camX = J.lerp(camX, targetCamX, Math.min(1, dt * 6));
+    camY = J.lerp(camY, targetCamY, Math.min(1, dt * 6));
+
+    if (!orb.flying) {
+      // Sweep aim smoothly around the direction to the next ring!
+      const toNext = Math.atan2(nextRing.y - curRing.y, nextRing.x - curRing.x);
+      const sweepRange = 0.56;
+      const sweepSpd = 1.9 + Math.min(1.65, ringsCleared * 0.055);
+      aimAngle += aimDir * sweepSpd * dt;
+      if (aimAngle > toNext + sweepRange) { aimAngle = toNext + sweepRange; aimDir = -1; }
+      if (aimAngle < toNext - sweepRange) { aimAngle = toNext - sweepRange; aimDir = 1; }
+      orb.x = curRing.x;
+      orb.y = curRing.y;
+    } else {
+      const prevX = orb.x, prevY = orb.y;
+      orb.x += orb.vx * dt;
+      orb.y += orb.vy * dt;
+      orb.trail.push({ x: orb.x, y: orb.y });
+      if (orb.trail.length > 16) orb.trail.shift();
+
+      // Check closest point on segment to nextRing center (prevents tunneling!)
+      const sx = orb.x - prevX, sy = orb.y - prevY;
+      const lenSq = sx * sx + sy * sy || 1;
+      const t = J.clamp(((nextRing.x - prevX) * sx + (nextRing.y - prevY) * sy) / lenSq, 0, 1);
+      const cx = prevX + sx * t;
+      const cy = prevY + sy * t;
+      const d = Math.hypot(cx - nextRing.x, cy - nextRing.y);
+
+      if (d <= nextRing.r + 12) {
+        const isPerfect = d <= Math.max(18, nextRing.r * 0.44);
+        ringsCleared++;
+        if (isPerfect) {
+          streak++;
+          bestStreak = Math.max(bestStreak, streak);
+          const pts = 2 + Math.min(4, Math.floor((streak - 1) / 2));
+          score += pts;
+          S.SFX.perfect(streak);
+          juice.freeze(0.045);
+          juice.shake(8);
+          juice.flash("#f4c84a", 0.16);
+          const screenX = nextRing.x - camX + W / 2;
+          const screenY = nextRing.y - camY + H / 2;
+          juice.ring(screenX, screenY, "#f4c84a", 110, 0.42);
+          juice.burst(screenX, screenY, ["#f4c84a", "#5fd68a", "#fff4dc"], 22, { shape: "star", speedMin: 90, speedMax: 280, gravity: 90 });
+          juice.floatText(screenX, screenY - 38, streak >= 2 ? `PERFECT x${streak}! +${pts}` : `PERFECT! +${pts}`, "#f4c84a", { size: 15 });
+          if (streak >= 5) S.unlockAchievement("just-one-more");
+        } else {
+          streak = 0;
+          score += 1;
+          S.SFX.success(1);
+          juice.shake(4);
+          const screenX = nextRing.x - camX + W / 2;
+          const screenY = nextRing.y - camY + H / 2;
+          juice.ring(screenX, screenY, "#3fd8e8", 74, 0.34);
+          juice.burst(screenX, screenY, "#3fd8e8", 12, { speedMin: 60, speedMax: 180, gravity: 80 });
+          juice.floatText(screenX, screenY - 34, "+1", "#3fd8e8", { size: 13 });
+        }
+
+        curRing = nextRing;
+        nextRing = makeNextRing(curRing);
+        orb.flying = false;
+        orb.x = curRing.x;
+        orb.y = curRing.y;
+        orb.trail = [];
+        const toNext = Math.atan2(nextRing.y - curRing.y, nextRing.x - curRing.x);
+        aimAngle = toNext + (rng() < 0.5 ? -0.45 : 0.45);
+        aimDir = aimAngle < toNext ? 1 : -1;
+        syncHud();
+        return;
+      }
+
+      // Flew way past next ring
+      if (Math.hypot(orb.x - curRing.x, orb.y - curRing.y) > Math.hypot(nextRing.x - curRing.x, nextRing.y - curRing.y) + 170) {
+        crash("Sailed right past the ring. Blame the trackpad.");
+      }
+    }
+  }
+
+  function render(time) {
+    ctx.save();
+    ctx.fillStyle = "#12101f";
+    ctx.fillRect(0, 0, W, H);
+
+    // Parallax starfield
+    stars.forEach((st) => {
+      const sx = ((st.x - camX * 0.22) % W + W) % W;
+      const sy = ((st.y - camY * 0.22) % H + H) % H;
+      ctx.fillStyle = `rgba(241, 238, 252, ${st.a})`;
+      ctx.beginPath(); ctx.arc(sx, sy, st.s, 0, Math.PI * 2); ctx.fill();
+    });
+
+    juice.applyCamera(ctx, W, H);
+
+    ctx.save();
+    ctx.translate(W / 2 - camX, H / 2 - camY);
+
+    if (curRing && nextRing) {
+      // Subtle connector line
+      ctx.strokeStyle = "rgba(169, 163, 201, 0.14)";
+      ctx.setLineDash([6, 10]);
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(curRing.x, curRing.y); ctx.lineTo(nextRing.x, nextRing.y); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Current Ring
+      ctx.strokeStyle = "#3fd8e8";
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(curRing.x, curRing.y, curRing.r, 0, Math.PI * 2); ctx.stroke();
+
+      // Next Ring + burning fuse arc
+      const pct = J.clamp(nextRing.fuse / nextRing.fuseMax, 0, 1);
+      ctx.strokeStyle = "rgba(255,255,255,0.12)";
+      ctx.lineWidth = 8;
+      ctx.beginPath(); ctx.arc(nextRing.x, nextRing.y, nextRing.r, 0, Math.PI * 2); ctx.stroke();
+
+      ctx.strokeStyle = pct < 0.32 ? "#ff6b7d" : pct < 0.6 ? "#ff8f5c" : "#f4c84a";
+      ctx.lineWidth = 8;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(nextRing.x, nextRing.y, nextRing.r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+      ctx.stroke();
+
+      // Inner PERFECT sweet-spot core
+      const coreR = Math.max(12, nextRing.r * 0.38);
+      ctx.fillStyle = "rgba(244, 200, 74, 0.25)";
+      ctx.beginPath(); ctx.arc(nextRing.x, nextRing.y, coreR + Math.sin(time * 9) * 2.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#f4c84a";
+      ctx.beginPath(); ctx.arc(nextRing.x, nextRing.y, 7, 0, Math.PI * 2); ctx.fill();
+
+      // Aim guide line
+      if (!orb.flying && phase === "playing") {
+        const len = Math.hypot(nextRing.x - curRing.x, nextRing.y - curRing.y) * 0.92;
+        ctx.strokeStyle = streak >= 3 ? "#f4c84a" : "rgba(241, 238, 252, 0.5)";
+        ctx.lineWidth = 3;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.moveTo(curRing.x, curRing.y);
+        ctx.lineTo(curRing.x + Math.cos(aimAngle) * len, curRing.y + Math.sin(aimAngle) * len);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Orb trail
+      for (let i = 0; i < orb.trail.length; i++) {
+        const tr = orb.trail[i];
+        const a = (i + 1) / orb.trail.length;
+        ctx.fillStyle = streak >= 2 ? `rgba(244, 200, 74, ${a * 0.65})` : `rgba(63, 216, 232, ${a * 0.65})`;
+        ctx.beginPath(); ctx.arc(tr.x, tr.y, 13 * a, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Player Orb
+      ctx.fillStyle = streak >= 3 ? "#fff4dc" : "#f4c84a";
+      ctx.strokeStyle = "#12101f";
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(orb.x, orb.y, 15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    ctx.restore();
+    juice.drawEffects(ctx, W, H);
+    ctx.restore();
+  }
+
+  J.startLoop((dt, t) => { update(dt, t); render(t); });
+})();
+</script>
+</body>
+</html>
