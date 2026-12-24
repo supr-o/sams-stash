@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sam's Stash</title>
+<meta name="description" content="Sam's Stash: six polished retro arcade mini-games for dodging homework, chasing daily seeds, and climbing questionable leaderboards.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/css/theme.css">
+</head>
+<body>
+
+  <nav class="topbar" aria-label="Arcade utilities">
+    <div class="wrap topbar-inner">
+      <div class="topbar-left">
+        <span class="stamp-pill"><span class="dot-live"></span>O-FREE SINCE 2026</span>
+      </div>
+      <div class="topbar-right">
+        <button class="icon-btn" id="openTrophies" type="button">
+          <span aria-hidden="true">🏆</span> Trophies <span class="count-badge" id="trophyBadge">0/12</span>
+        </button>
+        <button class="icon-btn" id="openLeaderboard" type="button">
+          <span aria-hidden="true">📊</span> Board
+        </button>
+        <button class="icon-btn" type="button" data-mute-toggle aria-pressed="false" title="Sound is muted by default">
+          <span data-mute-icon aria-hidden="true">🔇</span>
+          <span data-mute-label>Muted</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hub-header wrap">
+    <div class="marquee-wrap">
+      <h1 class="marquee" aria-label="Sam's Stash">
+        <span class="hi-s">SAM</span><span class="apostrophe">'S</span>
+        <span class="hi-gold">STASH</span>
+      </h1>
+    </div>
+
+    <p class="tagline">
+      Six suspiciously familiar arcade games for <strong>ignoring review packets</strong>, chasing daily seeds, and blaming the Wi-Fi when you miss.
+    </p>
+
+    <div class="meter" role="status" aria-label="Arcade coin meter">
+      <button class="slot" id="coinSlot" type="button" title="Insert a completely imaginary coin">
+        <i id="coinPiece"></i>
+      </button>
+      <div>
+        <div class="led" aria-hidden="true">
+          <div class="ghost">888888</div>
+          <div class="lit" id="coinDigits"><b>00000</b>0</div>
+        </div>
+        <div class="cap">PLAYS LOGGED · <span>ZERO GRADES</span></div>
+      </div>
+      <div class="meter-divider" aria-hidden="true"></div>
+      <div class="meter-stat">
+        DAILY CLEARED
+        <strong id="dailyCountStat">0 / 6</strong>
+      </div>
+      <div class="meter-divider" aria-hidden="true"></div>
+      <div class="meter-stat">
+        TROPHIES
+        <strong id="trophyCountStat">0 / 12</strong>
+      </div>
+    </div>
+
+    <div class="daily-strip" aria-label="Daily challenge status">
+      <div class="daily-strip-text">
+        <span class="daily-badge">DAILY SEED</span>
+        <div>
+          <strong>Today's Stash: <span id="dailyDateText">----</span></strong>
+          <small>Hit <b>DAILY</b> on any card for the same deterministic chaos all day long.</small>
+        </div>
+      </div>
+      <div class="daily-progress" id="dailyPips" title="Daily challenges completed today"></div>
+    </div>
+
+    <div class="filters" role="group" aria-label="Filter games by section">
+      <button type="button" data-filter="all" aria-pressed="true">All Games (6)</button>
+      <button type="button" data-filter="cs" aria-pressed="false">
+        <span class="dot" style="background:var(--cs)"></span>Computer Science (3)
+      </button>
+      <button type="button" data-filter="fun" aria-pressed="false">
+        <span class="dot" style="background:var(--fun)"></span>Just for Fun (3)
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- ============ COMPUTER SCIENCE ============ -->
+    <section class="arcade-section" id="cs" data-group="cs">
+      <div class="section-head">
+        <h2>COMPUTER SCIENCE</h2>
+        <p>Suspiciously syllabus-adjacent · zero rubrics attached</p>
+      </div>
+      <div class="grid">
+
+        <!-- Gate Crash -->
+        <article class="card cs" data-game="gate-crash">
+          <span class="card-corner-stamp" data-stamp="gate-crash">GREMLIN ALERT</span>
+          <div class="art" aria-hidden="true">
+            <svg viewBox="0 0 80 80" fill="none" stroke="#3fd8e8" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+              <path d="M18 18h20a22 22 0 0 1 0 44H18z" fill="rgba(63,216,232,0.1)"/>
+              <path d="M5 30h13M5 50h13M60 40h15"/>
+              <text x="27" y="46" fill="#3fd8e8" stroke="none" font-size="16" font-family="monospace" font-weight="700">&amp;</text>
+              <g class="anim-pulse">
+                <circle cx="8" cy="30" r="3.5" fill="#f4c84a" stroke="none"/>
+                <circle cx="8" cy="50" r="3.5" fill="#5fd68a" stroke="none"/>
+                <circle cx="71" cy="40" r="4" fill="#3fd8e8" stroke="none"/>
+              </g>
+              <g class="anim-wobble">
+                <circle cx="58" cy="18" r="8" fill="#ff6b7d" stroke="#12101f" stroke-width="2"/>
+                <circle cx="55.5" cy="17" r="1.4" fill="#12101f" stroke="none"/>
+                <circle cx="60.5" cy="17" r="1.4" fill="#12101f" stroke="none"/>
+                <path d="M54 21q4 2.5 8 0" stroke="#12101f" stroke-width="1.6"/>
+              </g>
+            </svg>
+          </div>
+          <div class="body">
+            <div class="topic">A1 · Binary &amp; logic gates</div>
+            <h3>Gate Crash</h3>
+            <p>Route 1s and 0s through NOT, AND, and OR stations under pressure while Glitchgremlin tries to invert your best combo.</p>
+            <div class="tags"><span>Action puzzle</span><span>Combos</span><span>Daily seed</span></div>
+            <div class="card-stats">
+              <span>PB: <b data-pb="gate-crash">—</b></span>
+              <span>PLAYS: <b data-plays="gate-crash">0</b></span>
+            </div>
+            <div class="card-actions">
+              <a class="play" href="games/gate-crash/">PLAY ▸</a>
+              <a class="play daily-btn" href="games/gate-crash/?daily=1">DAILY</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- Packet Thief -->
+        <article class="card cs" data-game="packet-thief">
+          <span class="card-corner-stamp" data-stamp="packet-thief">3 ACTS</span>
+          <div class="art" aria-hidden="true">
+            <svg viewBox="0 0 80 80" fill="none" stroke="#3fd8e8" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+              <g class="anim-float">
+                <rect x="10" y="28" width="60" height="28" rx="6" fill="rgba(63,216,232,0.12)"/>
+                <path d="M26 28v28M54 28v28"/>
+                <path d="M33 42h14"/>
+                <circle cx="18" cy="42" r="3" fill="#f4c84a" stroke="none"/>
+                <circle cx="62" cy="42" r="3" fill="#5fd68a" stroke="none"/>
+                <path d="M40 6l12 18H28z" fill="#9d74ff" stroke="#3fd8e8" stroke-width="2.4"/>
+                <path d="M22 25q18-6 36 0" stroke="#3fd8e8" stroke-width="2.6"/>
+              </g>
+              <g class="anim-pulse">
+                <path d="M12 66l3-6 3 6-3 3z" fill="#f4c84a" stroke="none"/>
+                <path d="M64 62l2.5-5 2.5 5-2.5 2.5z" fill="#ff6b7d" stroke="none"/>
+              </g>
+            </svg>
+          </div>
+          <div class="body">
+            <div class="topic">A2 · Networks</div>
+            <h3>Packet Thief</h3>
+            <p>Cast rune pulses to reveal headers, payloads, and trailers across copper, fibre, and wireless before Sir Latency intercepts the route.</p>
+            <div class="tags"><span>Arcade heist</span><span>Copper/Fibre/Wi-Fi</span><span>Boss waves</span></div>
+            <div class="card-stats">
+              <span>PB: <b data-pb="packet-thief">—</b></span>
+              <span>PLAYS: <b data-plays="packet-thief">0</b></span>
+            </div>
+            <div class="card-actions">
+              <a class="play" href="games/packet-thief/">PLAY ▸</a>
+              <a class="play daily-btn" href="games/packet-thief/?daily=1">DAILY</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- Who Wants to Be Rich? Database Edition -->
+        <article class="card cs" data-game="db-millionaire">
+          <span class="card-corner-stamp" data-stamp="db-millionaire">1NF–3NF</span>
+          <div class="art" aria-hidden="true">
+            <svg viewBox="0 0 80 80" fill="none" stroke="#3fd8e8" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+              <ellipse cx="40" cy="20" rx="22" ry="8" fill="rgba(63,216,232,0.16)"/>
+              <path d="M18 20v38c0 5 10 9 22 9s22-4 22-9V20"/>
+              <path d="M18 33c0 5 10 9 22 9s22-4 22-9M18 46c0 5 10 9 22 9s22-4 22-9"/>
+              <g class="anim-swing">
+                <rect x="47" y="10" width="24" height="20" rx="5" fill="#f4c84a" stroke="#12101f" stroke-width="2.2"/>
+                <text x="59" y="24" text-anchor="middle" fill="#12101f" stroke="none" font-size="9" font-family="monospace" font-weight="700">$1M</text>
+              </g>
+            </svg>
+          </div>
+          <div class="body">
+            <div class="topic">A3 · Databases</div>
+            <h3>Who Wants to Be Rich? Database Edition</h3>
+            <p>Climb from $100 to $1,000,000 in fake prestige with 1NF, 2NF, 3NF, keys, and SQL. Lifelines: 50:50, Ask the Room, and Phone a Tired DBA.</p>
+            <div class="tags"><span>Game show</span><span>3 Lifelines</span><span>Daily set</span></div>
+            <div class="card-stats">
+              <span>PB: <b data-pb="db-millionaire">—</b></span>
+              <span>PLAYS: <b data-plays="db-millionaire">0</b></span>
+            </div>
+            <div class="card-actions">
+              <a class="play" href="games/db-millionaire/">PLAY ▸</a>
+              <a class="play daily-btn" href="games/db-millionaire/?daily=1">DAILY</a>
+            </div>
+          </div>
+        </article>
+
+      </div>
+    </section>
+
+    <!-- ============ JUST FOR FUN ============ -->
+    <section class="arcade-section" id="fun" data-group="fun">
+      <div class="section-head">
+        <h2>JUST FOR FUN</h2>
+        <p>Approved by zero faculty · maximum flake factor</p>
+      </div>
+      <div class="grid">
+
+        <!-- Biscuit Bake-Off -->
+        <article class="card fun" data-game="biscuit-bake-off">
+          <span class="card-corner-stamp" data-stamp="biscuit-bake-off">6 STATIONS</span>
+          <div class="art" aria-hidden="true">
+            <svg viewBox="0 0 80 80" fill="none" stroke="#f4c84a" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+              <g class="anim-float">
+                <path d="M32 18c0-4 4-5 4-9M42 16c0-4 4-5 4-9M52 19c0-4 4-5 4-9" opacity="0.65"/>
+              </g>
+              <g class="anim-pulse">
+                <ellipse cx="40" cy="52" rx="26" ry="12" fill="rgba(244,200,74,0.22)"/>
+                <path d="M14 52V38c0-7 11-12 26-12s26 5 26 12v14"/>
+                <path d="M14 38c0 7 11 12 26 12s26-5 26-12"/>
+                <path d="M27 33q6 3 12 0t14 0" stroke="#ffe27a" stroke-width="2.4"/>
+              </g>
+            </svg>
+          </div>
+          <div class="body">
+            <div class="topic">Baking challenge</div>
+            <h3>Biscuit Bake-Off</h3>
+            <p>Six snappy tactile stations: sift, cut butter, fold layers, stamp, pull from the oven, and glaze. Beat today's Daily Kitchen score.</p>
+            <div class="tags"><span>Precision timing</span><span>S-Rank chase</span><span>Daily kitchen</span></div>
+            <div class="card-stats">
+              <span>PB: <b data-pb="biscuit-bake-off">—</b></span>
+              <span>PLAYS: <b data-plays="biscuit-bake-off">0</b></span>
+            </div>
+            <div class="card-actions">
+              <a class="play" href="games/biscuit-bake-off/">PLAY ▸</a>
+              <a class="play daily-btn" href="games/biscuit-bake-off/?daily=1">DAILY</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- One More Run -->
+        <article class="card fun" data-game="one-more-run">
+          <span class="card-corner-stamp" data-stamp="one-more-run">ONE TAP</span>
+          <div class="art" aria-hidden="true">
+            <svg viewBox="0 0 80 80" fill="none" stroke="#f4c84a" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+              <circle cx="22" cy="56" r="12" opacity="0.9"/>
+              <circle cx="56" cy="24" r="12" stroke="#ff8f5c" stroke-dasharray="6 4"/>
+              <path d="M30 48c8-12 14-18 18-18" stroke-dasharray="3 5" opacity="0.7"/>
+              <g class="anim-hop">
+                <circle cx="22" cy="56" r="5" fill="#f4c84a" stroke="#12101f" stroke-width="2"/>
+              </g>
+              <circle cx="56" cy="24" r="3.5" fill="#ff6b7d" stroke="none" class="anim-pulse"/>
+            </svg>
+          </div>
+          <div class="body">
+            <div class="topic">One-tap arcade</div>
+            <h3>One More Run</h3>
+            <p>Tap to sling between burning-fuse rings. Thread dead center for sizzling PERFECT streaks. Miss once and blame the trackpad.</p>
+            <div class="tags"><span>Zero-lag restart</span><span>Sweet-spot streaks</span><span>Daily rings</span></div>
+            <div class="card-stats">
+              <span>PB: <b data-pb="one-more-run">—</b></span>
+              <span>PLAYS: <b data-plays="one-more-run">0</b></span>
+            </div>
+            <div class="card-actions">
+              <a class="play" href="games/one-more-run/">PLAY ▸</a>
+              <a class="play daily-btn" href="games/one-more-run/?daily=1">DAILY</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- Wobble Waiter -->
+        <article class="card fun" data-game="wobble-waiter">
+          <span class="card-corner-stamp" data-stamp="wobble-waiter">CHICKEN OP</span>
+          <div class="art" aria-hidden="true">
+            <svg viewBox="0 0 80 80" fill="none" stroke="#f4c84a" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+              <path d="M16 62h48M40 62v9"/>
+              <g class="anim-wobble">
+                <rect x="24" y="48" width="32" height="12" rx="4" fill="#d99a4e" stroke="#f4c84a"/>
+                <circle cx="43" cy="36" r="9" fill="#3fd8e8" stroke="#f1eefc" stroke-width="2.4"/>
+                <rect x="29" y="18" width="22" height="11" rx="3" transform="rotate(-7 40 24)" fill="#f4c84a" stroke="#12101f" stroke-width="2"/>
+              </g>
+              <g class="anim-pulse">
+                <path d="M62 20c3 3 3 7 0 10M68 15c5 5 5 14 0 19" opacity="0.6"/>
+              </g>
+            </svg>
+          </div>
+          <div class="body">
+            <div class="topic">Balance arcade</div>
+            <h3>Wobble Waiter</h3>
+            <p>Pancakes, bowling balls, cats, fishbowls, and a suspiciously confident chicken keep raining onto your tray. Dodge banana peels and dogs.</p>
+            <div class="tags"><span>Spring physics</span><span>Comic chaos</span><span>Daily menu</span></div>
+            <div class="card-stats">
+              <span>PB: <b data-pb="wobble-waiter">—</b></span>
+              <span>PLAYS: <b data-plays="wobble-waiter">0</b></span>
+            </div>
+            <div class="card-actions">
+              <a class="play" href="games/wobble-waiter/">PLAY ▸</a>
+              <a class="play daily-btn" href="games/wobble-waiter/?daily=1">DAILY</a>
+            </div>
+          </div>
+        </article>
+
+      </div>
+    </section>
+
+    <section class="notes-box" aria-label="Stash build notes">
+      <h2>PATCH NOTES · VERSION 0.1 ("DEFINITELY NOT A FORK")</h2>
+      <div class="notes-grid">
+        <div class="note-item">
+          <strong>Zero Build, Zero Drama</strong>
+          <span>Pure HTML, CSS, and JavaScript. Drop straight onto GitHub Pages and it just runs—no bundler sacrifices required.</span>
+        </div>
+        <div class="note-item">
+          <strong>Polite Audio by Default</strong>
+          <span>Every game ships with procedural Web Audio SFX muted out of the box. Flip the top-right toggle when it's safe.</span>
+        </div>
+        <div class="note-item">
+          <strong>Balanced Juice Tuning</strong>
+          <span>Hitstop frames, capped screen shake, squash &amp; stretch, and directional particles—crisp without turning your eyes to soup.</span>
+        </div>
+        <div class="note-item">
+          <strong>100% Client-Side Saves</strong>
+          <span>High scores, Daily Seeds, 12 questionable trophies, and integrity-checked local leaderboards stay right in your browser.</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="hub-footer wrap">
+    <button class="crunch" id="stressOrb" type="button" title="Stress-relief crystal orb (squish me)" aria-label="Squishy stress crystal orb">
+      <canvas id="stressOrbCanvas" width="156" height="156"></canvas>
+    </button>
+    <div><strong>Sam's Stash</strong> · Hand-crafted arcade mischief with zero permission from the O-Department.</div>
+    <div class="footer-links">
+      <button type="button" id="footerTrophies">View Trophies</button>
+      <button type="button" id="footerLeaderboard">View Leaderboard</button>
+      <button type="button" id="resetDataBtn">Reset Local Save</button>
+    </div>
+  </footer>
+
+  <!-- Trophies Modal -->
+  <div class="modal-backdrop" id="trophiesModal" role="dialog" aria-modal="true" aria-labelledby="trophiesTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="trophiesTitle">🏆 TROPHY SHELF</h2>
+        <button class="modal-close" type="button" data-close-modal="trophiesModal" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="ach-summary">
+          <span id="achSummaryText">0 / 12 unlocked</span>
+          <div class="ach-bar"><i id="achProgressFill" style="width:0%"></i></div>
+        </div>
+        <div class="ach-grid" id="achGrid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Leaderboard Modal -->
+  <div class="modal-backdrop" id="leaderboardModal" role="dialog" aria-modal="true" aria-labelledby="leaderboardTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="leaderboardTitle">📊 LOCAL LEADERBOARD</h2>
+        <button class="modal-close" type="button" data-close-modal="leaderboardModal" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="lb-name-input">
+          <label for="playerHandleInput">YOUR HANDLE:</label>
+          <input id="playerHandleInput" type="text" maxlength="12" placeholder="SAM">
+          <span style="font-size:12px;">Tamper-checked local records · climb to #1.</span>
+        </div>
+        <div class="lb-tabs" id="lbTabs"></div>
+        <table class="lb-table" aria-label="Leaderboard scores">
+          <thead>
+            <tr><th style="width:58px">#</th><th>PLAYER</th><th>TAG</th><th style="text-align:right">SCORE</th></tr>
+          </thead>
+          <tbody id="lbRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+<script src="assets/js/core.js"></script>
+<script src="assets/js/hub.js"></script>
+</body>
+</html>
